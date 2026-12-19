@@ -133,8 +133,6 @@ func tick(delta: float) -> void:
 		facing = facing_from(aim)
 	elif mv != Vector2.ZERO:
 		facing = facing_from(mv)
-	if stance == 2 and facing % 4 == 0:
-		facing = posmod(facing + 1, 8)  # head-on prone frames foreshorten into a blob: use the diagonal
 
 	var c := "crouch_" if stance == 1 else ""
 
