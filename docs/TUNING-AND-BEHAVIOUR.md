@@ -1,0 +1,223 @@
+# Deadshift tuning and gameplay behaviour
+
+How the game behaves and every tuning value (balance number) behind it, with where each lives in the code. Distances are in world units (Rook walks 40 units a second; one map cell is 8 units). Times are in seconds.
+
+When you change a number in the code, change it here too.
+
+## Gameplay behaviour
+
+How the game plays, system by system. The numbers behind each rule are in the tables further down; this part says what happens and when.
+
+### The run
+
+- A run lives in one of three save slots. It starts on the morning of day 1 at the base, in the block beside the city-centre crossroads, with a pistol, a little scrap and one meds.
+- Days and nights alternate. Rook scavenges the town by day and defends the base by night.
+- The run ends when Rook dies or the generator at the heart of the base is destroyed. Either way the slot's save is deleted and "Try again" starts a fresh run in the same slot.
+- The game saves itself at every dawn. The player can also save from the pause menu at any time, and "Restart from last save" (with a confirmation) goes back to it.
+
+### Day
+
+- The day lasts 8 minutes. 20 seconds before dusk a message warns that night is coming. The player can skip straight to night (N).
+- Zombies trickle in one at a time somewhere on the map, never near Rook and never inside the base, until a cap is reached. By day they are mostly walkers, with some crawlers.
+- With nothing to chase, a zombie wanders: it picks a nearby open spot, shambles there, and picks another.
+- The flashlight doesn't work in daylight. It comes on only in the last 20 seconds of dusk and at night.
+
+### Night
+
+- The night lasts 4 minutes. The horde for the night is set at dusk: a base size plus more for every day survived. Every type can appear (riot zombies from night 2), picked by spawn weight.
+- The horde arrives in packs of 3 to 5 that gather in the dark 380 to 600 units from the base, out of Rook's sight. All packs arrive within the first half of the night.
+- Night zombies are tougher and faster for every day survived.
+- A night zombie that hasn't noticed Rook marches on the generator. One that has noticed him hunts him instead.
+- Supply spots can't be searched at night.
+- At dawn the night ends, any zombies still alive stay where they are, every supply spot restocks, and the game saves.
+
+### Rook
+
+- **Moving.** Click (or hold) to walk somewhere, or use WASD / the left stick. Clicking a supply spot walks to it. Walking is silent.
+- **Running.** Running is fast and loud: every half second it makes a noise that draws nearby zombies. Running always stands Rook up.
+- **Stances.** Standing, crouched and crawling. Each step down is slower and harder to spot. While crouched or crawling, nothing Rook does is heard except gunfire. Attacking or reloading from a crawl brings him up to a crouch.
+- **Aiming.** Holding fire aims the equipped gun; Rook slows to a walk while aiming or busy. Clicking Rook selects him: while selected he turns to face the nearest zombie and aims at it. With a controller, pushing the crosshair over a zombie locks onto it.
+- **Flashlight.** Off by default, toggled by the player, and only usable when it's dark. A zombie caught in the beam sees Rook from far away; others notice the glow from a little further than usual.
+- **Bike.** Rook can get on a bike next to him and ride much faster than he runs. Riding makes a little noise. Taking a hit knocks him off.
+- **Healing.** Using meds restores some health, if he has any and isn't at full health.
+- **Getting hurt.** Each zombie hit costs health by the zombie's type. At zero, Rook dies and the run ends.
+
+### Weapons
+
+- **Pistol.** Accurate to a long range, fast to fire, 12 rounds a magazine. Each shot is loud enough to draw zombies from far around.
+- **Shotgun.** Found while searching. Fires a wide cone of pellets: devastating up close, weak far away. The loudest thing in the game.
+- **Bat.** Hits zombies in an arc in front of Rook. Barely makes a sound, never runs out. Also the quick-swing button with any weapon.
+- **Reloading** takes a moment and makes a small noise. Riot zombies take far less damage from bullets and pellets than from the bat.
+- Weapons are switched with 1 / 2 / 3, Y on the controller, or from the inventory.
+
+### Searching supplies
+
+- Supply spots are spread through the town. Standing at one shows a loot window with exactly what's inside before searching.
+- Holding search for a moment collects it: ammo, scrap, sometimes meds, and once Rook has the shotgun, sometimes shells. The shotgun itself turns up early, by the 7th search at the latest.
+- Searching rattles every half second and clanks when it finishes. How loud depends on what's inside: scrap and a shotgun are loud, ammo and shells rattle, meds barely make a sound. A ring and a QUIET / NOISY / LOUD tag on screen show how far it carried.
+- A searched spot stays empty until the next dawn.
+
+### Building
+
+- In build mode (B, or RB with a controller) the player places a barricade, rotated with T / D-left. Rook walks to the spot and builds it there.
+- A barricade costs scrap. It can't overlap buildings or other barricades, or be placed on Rook.
+- Barricades block zombies and their paths. A zombie that walks into one stops and attacks it, hitting harder than it hits Rook. A destroyed barricade falls apart and frees the way.
+
+### Zombies
+
+Each zombie rethinks its target a few times a second, in this order:
+
+1. **Sees Rook?** If he's within its sight distance, it starts chasing. Sight is longer at night and in a frenzy, shorter when Rook crouches or crawls. By day, crouching or crawling doesn't hide him from a zombie that's close.
+2. **Chasing and lost him?** If Rook is further away than the escape distance, or dead, it stops chasing and walks to where it last saw him to search for a few seconds.
+3. **Still chasing?** It follows Rook.
+4. **Attacking a barricade?** It keeps at it while the barricade stands.
+5. **Searching a spot?** It walks there; once there it sniffs around nearby and moves on.
+6. **Night?** It marches on the generator.
+7. **Otherwise** it wanders.
+
+Other rules:
+
+- **Hearing.** Every noise Rook makes has a radius. Any zombie inside it (not busy with a barricade) starts chasing him, wherever it was going.
+- **Getting hit.** A hit zombie turns on Rook and staggers back a step, except riot zombies, which only stagger from very heavy hits.
+- **Moving.** Zombies follow paths around buildings and barricades. Walkers speed up while chasing but stay slower than Rook's walk; every other type keeps its own pace.
+- **Attacking.** Within reach of Rook, a barricade or the generator, a zombie swings, deals its damage partway through the swing if still in reach, then rests briefly before the next swing.
+- **Groaning.** Zombies groan now and then, more often at night, and only when close enough to hear. Overlapping groans are capped so a horde doesn't drown out everything.
+- **Dying.** A dead zombie stays on the ground for a few seconds, then fades away.
+
+The types:
+
+- **Walker:** the common one. Slow, speeds up on the chase.
+- **Runner:** fast, sprinting in bursts with short pauses. Frail.
+- **Crawler:** very slow, low and frail.
+- **Bloater:** slow and tough. Bursts when killed, hurting Rook, zombies and barricades close by.
+- **Riot:** slow and very tough, armoured against bullets and pellets. Not seen on the first night.
+- **Screamer:** when it's chasing Rook and gets close, it shrieks every few seconds. Every zombie near it goes into a frenzy: faster, seeing Rook from much further, and all on the chase.
+
+### The base
+
+- The base is a fenced block holding the generator. Night zombies head for it; each hit costs it health, and at zero the run ends.
+- The base is kept clear of day spawns, so it's the safe place to be by day.
+
+## Day and night
+
+| Parameter | Value | Code |
+|---|---|---|
+| Day length | 480 s (8 min) | `main.gd` `DAY_LEN` |
+| Night length | 240 s (4 min) | `main.gd` `NIGHT_LEN` |
+| Dusk warning | 20 s before night | `main.gd` `_process` |
+| A new run starts | morning of day 1 | `main.gd` |
+| At dawn | supply spots restock, game autosaves | `main.gd` `_start_day` |
+
+## Rook (the hero)
+
+| Parameter | Value | Code |
+|---|---|---|
+| Health | 100 | `hero.gd` `_ready` |
+| Walk speed (standing / crouched / crawling) | 40 / 24 / 12 | `hero.gd` `STANCE_SPEED` |
+| Walk speed while aiming or busy | at most 26 | `hero.gd` `tick` |
+| Run speed | 62 | `hero.gd` `tick` |
+| Bike speed | 100 | `hero.gd` `BIKE_SPEED` |
+| Meds heal | +40 health | `hero.gd`, `main.gd` |
+| Starting supplies | 30 scrap, 1 meds, pistol with 12 + 36 rounds | `main.gd`, `hero.gd` |
+| How far zombies notice him (share of normal), standing / crouched / crawling | 1.0 / 0.6 / 0.35 | `hero.gd` `stealth()` |
+
+## Weapons
+
+| | Pistol | Shotgun | Bat |
+|---|---|---|---|
+| Damage | 20 per shot | 16 per pellet, 7 pellets | 35 |
+| Range | 210 | 120 | 22 (in front) |
+| Spread | none | ±0.26 rad cone | ±63° arc |
+| Time between shots or swings | 0.22 | 0.85 | 0.55 |
+| Magazine | 12 | 6 | — |
+| Spare ammo | 36 at the start | 6 when found (plus 6 loaded) | — |
+| Reload time | 1.2 | 1.2 | — |
+| Noise radius | 130 | 220 | 35 |
+
+Code: `hero.gd` (`MAG`, `FIRE_CD`, `RANGE`, `BULLET_DMG`, `MELEE_DMG`, `SG_MAG`, `_shotgun`, `_shoot`); the bat's hit test is `main.gd` `melee`. Riot zombies take 0.4× bullet and pellet damage.
+
+## Zombies
+
+| Type | Speed | Health | Damage | Spawn weight |
+|---|---|---|---|---|
+| Walker | 19 (30 while chasing) | 55 | 10 | 50 |
+| Runner | 56, slows to 30% one second in three | 35 | 8 | 18 |
+| Bloater | 12 | 120 | 15 | 8 |
+| Riot | 18 | 160 | 15 | 8 (none on day 1) |
+| Crawler | 9 | 30 | 7 | 10 |
+| Screamer | 22 | 40 | 5 | 7 |
+
+Code: `main.gd` `ZT`; spawn weights apply to the night horde (`_pick_type`, `_weight`).
+
+| Behaviour | Value | Code |
+|---|---|---|
+| Damage to a barricade | 1.5× the type's damage | `zombie.gd` `_deal_damage` |
+| Time between attacks | about 1.1 (0.6 swing + 0.5 rest) | `zombie.gd` `tick` |
+| Bloater death blast | radius 30, 30 damage to Rook, zombies and barricades | `main.gd` `remove_zombie` |
+| Screamer scream | when chasing Rook within 100, every 9 s at most | `zombie.gd` `tick` |
+| Scream effect | zombies within 170 go into a frenzy for 7 s: 1.35× speed, see Rook from 400, chase him | `main.gd` `scream` |
+| Night horde growth | +20% health and +6% speed per day after the first | `main.gd` `spawn_zombie` |
+
+## Zombie perception (sight, hearing, escape)
+
+| Parameter | Value | Code |
+|---|---|---|
+| Sight distance, day / night | 80 / 170, times Rook's stealth share | `zombie.gd` `_choose_target` |
+| Close sight by day | 55: crouching or crawling doesn't hide Rook this close (at night it does) | `zombie.gd` `DAY_SIGHT` |
+| Flashlight beam | a zombie in the beam within 300 sees Rook from 300; others see him from 1.15× as far | `zombie.gd` `_choose_target` |
+| Escape distance, day / night | 190 / 250: a chaser further away than this loses Rook | `zombie.gd` `LOSE_DIST`, `LOSE_DIST_NIGHT` |
+| After losing Rook | searches near where it last saw him for 8 s | `zombie.gd` `_choose_target` |
+| Walker chase speed | 1.6× | `zombie.gd` `WALKER_CHASE` |
+| How often a zombie rethinks its target | every 0.4 s | `zombie.gd` `tick` |
+
+Any zombie within a noise's radius chases Rook. While Rook is crouched or crawling, none of his noises are heard except gunfire.
+
+| Noise | Radius | Code |
+|---|---|---|
+| Walking | silent | `hero.gd` |
+| Running, every 0.5 s | 110 | `hero.gd` `tick` |
+| Riding the bike, every 0.5 s | 30 | `hero.gd` |
+| Bat swing | 35 | `hero.gd` |
+| Reload | 40 | `hero.gd` `_start_reload` |
+| Pistol shot | 130 | `hero.gd` `_shoot` |
+| Shotgun shot | 220 | `hero.gd` `_shotgun` |
+| Searching, every 0.5 s | (8 + 32 × loudness) × random 0.4 to 1.2 | `main.gd` `loot_rummage` |
+| Finishing a search | 15 + 40 × loudness | `main.gd` `collect` |
+
+## Spawning
+
+| Parameter | Value | Code |
+|---|---|---|
+| Day | one zombie every 2 s while fewer than 22 are alive; 80% walkers, 20% crawlers | `main.gd` `_process` |
+| Night horde size | 24 + 14 per day after the first | `main.gd` `_start_night` |
+| Night packs | 3 to 5 from one edge, all spawned in the first half of the night | `main.gd` `_process` |
+
+## Supplies
+
+| Parameter | Value | Code |
+|---|---|---|
+| Search range | 16 | `main.gd` `loot_near` |
+| Search time | 1.5 s (day only) | `hero.gd` `tick` |
+| One search gives | 6 to 18 rounds, 5 to 15 scrap, meds 30% of the time | `main.gd` `loot_items` |
+| Shotgun | 20% a search, certain by the 7th search | `main.gd` `loot_items` |
+| Shells (once you have the shotgun) | 2 to 6, half the time | `main.gd` `loot_items` |
+| Loudness (0 to 1) | 0.03 × scrap + 0.01 × rounds + 0.025 × shells + 0.02 × meds + 0.3 for a shotgun | `main.gd` `loot_loudness` |
+
+## Base
+
+| Parameter | Value | Code |
+|---|---|---|
+| Generator health | 500; the run ends when it reaches 0 | `main.gd` `CORE_MAX`, `damage_core` |
+| Barricade cost | 10 scrap | `main.gd` `BARRICADE_COST` |
+| Barricade health | 150 | `main.gd` `BARRICADE_HP` |
+
+## Saving and settings
+
+| Parameter | Value | Code |
+|---|---|---|
+| Save slots | 3 (`user://save1.json` to `save3.json`) | `main.gd` `SLOTS` |
+| Death | deletes that slot's save | `main.gd` `end_game` |
+| Music | 0 to 10, can be switched off; default 7 | `main.gd` `music_level` |
+| Sounds | 1 to 10, never off; default 8 | `main.gd` `sound_level` |
+| Music level under play | −15 dB (−6 dB on the home page) | `main.gd` `MUSIC_GAME_DB`, `MUSIC_HOME_DB` |
+| Profile (name, audio) | `user://profile.cfg` | `main.gd` `PROFILE_PATH` |

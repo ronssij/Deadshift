@@ -10,3 +10,7 @@ Deadshift (this folder) is an original isometric pixel-art zombie survival game 
 ## Look: post-apocalyptic wasteland
 
 - Make the map, buildings, places and roads look like a post-apocalyptic wasteland as much as possible: ruined, abandoned, overgrown, dusty, burnt.
+
+## Tuning numbers
+
+- Gameplay numbers (speeds, damage, noise, sight, spawns, loot) and how the game behaves are written in `docs/TUNING-AND-BEHAVIOUR.md` (tuning and gameplay behaviour). When you change either in the code, update that file too.
