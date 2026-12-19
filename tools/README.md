@@ -14,3 +14,7 @@ Character sheets: 80x64 cells, anchor (40,42), rows S,SW,W,NW,N,NE,E,SE, one col
 - `python3 tools/make_logo.py` draws `assets/ui/logo.png` from the game's own pixel font.
 
 Re-import in Godot after running either (`godot --headless --import --path .`).
+
+## Builds
+
+- `./tools/build.sh` exports macOS and Windows into `build/`, named `Deadshift-b<N>-<date_time>`. Needs the Godot 4.8 export templates.
