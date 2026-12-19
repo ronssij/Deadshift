@@ -1,5 +1,7 @@
 # Deadshift
 
+![Deadshift](branding/logo_card.png)
+
 An isometric pixel-art zombie survival game made in Godot 4. Scavenge a ruined town by day, hold the base by night.
 
 Each day Rook searches the town for ammo, scrap and meds while the dead wander the streets. Noise draws them: running, gunfire and loud searches start a chase, and only distance shakes them off. At night a horde marches on the base, and the barricades you built and the rounds you saved decide whether the generator survives. Every night is bigger than the last. Death is final.
