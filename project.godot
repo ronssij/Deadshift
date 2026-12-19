@@ -5,6 +5,9 @@ config_version=5
 config/name="Deadshift"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.8")
+config/use_custom_user_dir=false
+config/use_custom_user_dir.template=true
+config/custom_user_dir_name="Deadshift"
 
 [display]
 window/size/viewport_width=640
