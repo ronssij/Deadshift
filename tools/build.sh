@@ -1,18 +1,19 @@
 #!/bin/sh
-# Builds Deadshift for macOS and Windows, each build in its own folder:
-#   build/Build v<N>/deadshift-v<N>-<YYYY-MM-DD_HHMM>-mac.zip
-#   build/Build v<N>/deadshift-v<N>-<YYYY-MM-DD_HHMM>-windows.zip   (Deadshift.exe inside)
-# The build number counts up by one each run (kept in build/BUILD_NUMBER, not in git).
+# Builds Deadshift for macOS and Windows into the current version's folder:
+#   build/Build v<V>/deadshift-v<V>-<timestamp>-mac.zip
+#   build/Build v<V>/deadshift-v<V>-<timestamp>-windows.zip   (Deadshift.exe inside)
+# Every build of a version goes in the same folder, told apart by its Unix timestamp (seconds).
+# VERSION changes only on a release; bump it by hand when one ships.
 # Needs Godot 4.8 and its export templates (Editor > Manage Export Templates).
 set -e
 cd "$(dirname "$0")/.."
 GODOT="${GODOT:-godot}"
 mkdir -p build
 touch build/.gdignore  # keep Godot from importing the builds
-N=$(( $(cat build/BUILD_NUMBER 2>/dev/null || echo 0) + 1 ))
-STAMP=$(date +%Y-%m-%d_%H%M)
-DIR="build/Build v$N"
-NAME="deadshift-v$N-$STAMP"
+VERSION=1
+STAMP=$(date +%s)
+DIR="build/Build v$VERSION"
+NAME="deadshift-v$VERSION-$STAMP"
 mkdir -p "$DIR"
 "$GODOT" --headless --export-release "macOS" "$DIR/$NAME-mac.zip"
 # Windows: export the .exe into a temp folder, then zip it
@@ -20,5 +21,4 @@ mkdir -p "$DIR/$NAME-windows"
 "$GODOT" --headless --export-release "Windows Desktop" "$DIR/$NAME-windows/Deadshift.exe"
 (cd "$DIR/$NAME-windows" && zip -q -9 "../$NAME-windows.zip" Deadshift.exe)
 rm -rf "$DIR/$NAME-windows"
-echo "$N" > build/BUILD_NUMBER
 ls -lh "$DIR"
