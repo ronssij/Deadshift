@@ -28,6 +28,7 @@ var light_on := false  # starts off: the beam gives Rook away, so switching it o
 var weapon := "pistol"  # "pistol" | "shotgun" | "bat"
 var goto_path := PackedVector2Array()
 var stance := 0  # 0 standing, 1 crouched, 2 crawling (prone)
+var low_before_run := false
 var stance_hold := 0.0  # how long L3 has been held: a long hold goes prone
 const STANCE_SPEED := [40.0, 24.0, 12.0]
 const STANCE_HAND_Y := [-12.0, -8.0, -3.0]
@@ -77,7 +78,12 @@ func tick(delta: float) -> void:
 	if ctl.get("crawl", false):
 		stance = 0 if stance == 2 else 2
 	if ctl.run and mv != Vector2.ZERO:
+		if stance != 0:
+			low_before_run = true  # ran from a crouch or a crawl: drop back to a crouch on stopping
 		stance = 0
+	elif low_before_run:
+		low_before_run = false
+		stance = 1
 	if stance == 2 and (ctl.fire or ctl.melee or ctl.reload):
 		stance = 1
 	var running: bool = ctl.run and mv != Vector2.ZERO and not aiming and action == ""
@@ -186,6 +192,7 @@ const BIKE_SPEED := 100.0
 
 func _ride(mv: Vector2, delta: float) -> void:
 	stance = 0
+	low_before_run = false
 	search_t = 0.0
 	action = ""
 	step_noise -= delta
