@@ -125,6 +125,15 @@ d.line((100, 56, 105, 56), fill=sky)
 d.rectangle((0, 92, G, G), fill=(10, 4, 6, 255))  # the street
 for y in range(94, G, 4):  # faint cracks in the asphalt
     d.point((rs.randrange(G), y), fill=(30, 12, 10, 255))
+# the logo's D in front of the sun, the dead walking in front of it
+cols = [any(logo.getpixel((x, y))[3] > 200 for y in range(logo.height)) for x in range(logo.width)]
+end = cols.index(True)
+while end < logo.width and cols[end]:
+    end += 1
+d_letter = logo.crop((0, 0, end + 2, logo.height))  # the D with its outline, shadow and drips; not the E
+d_letter = d_letter.crop(d_letter.getbbox())
+d_letter = scale(d_letter, 2)
+px.alpha_composite(d_letter, (64 - d_letter.width // 2, 4))  # top centre, its drips running into the sun
 # the walkers: in-game sprite, facing the camera, as silhouettes with a rim of sunlight and lit eyes
 walk = Image.open(os.path.join(ROOT, "assets", "chars", "walker_walk.png")).convert("RGBA")
 def walker(frame, k, at, flip=False):
