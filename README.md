@@ -25,7 +25,7 @@ Or open `project.godot` in the Godot editor and press Play.
 ./tools/build.sh
 ```
 
-Exports macOS (`.zip` with the app) and Windows (`.zip` with one `.exe`, data embedded) into `build/`, named by build number and date/time, for example `Deadshift-b3-2026-12-20_1405-mac.zip`. The build number counts up each run. Needs Godot 4.8's export templates (Editor > Manage Export Templates). `build/` is not in git.
+Exports macOS (`.zip` with the app) and Windows (`.zip` with one `.exe`, data embedded) into its own folder per build, for example `build/Build v3/deadshift-v3-2026-12-20_1405-mac.zip` and `...-windows.zip`. The build number counts up each run. Needs Godot 4.8's export templates (Editor > Manage Export Templates). `build/` is not in git.
 
 ## Project layout
 
