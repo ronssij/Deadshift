@@ -177,3 +177,8 @@ ImageDraw.Draw(mask).rounded_rectangle((0, 0, S - 1, S - 1), radius=S // 5, fill
 icon.putalpha(mask)
 icon.save(os.path.join(OUT, "icon.png"))
 print("wrote branding/: logo.png", big.size, "logo_card.png", card.size, "icon.png", icon.size)
+
+# the app icon the game and its builds use (branding/ is hidden from Godot, so copies go in assets/ui)
+icon.save(os.path.join(UI, "app_icon.png"))
+icon.save(os.path.join(UI, "app_icon.ico"), sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+print("wrote assets/ui/app_icon.png and app_icon.ico")
