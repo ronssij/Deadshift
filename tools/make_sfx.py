@@ -247,3 +247,130 @@ f0 = lambda i: 95 * (1 + 0.9 * min(1, i / (0.12 * SR))) * (1 - 0.25 * max(0, i /
 save("attack", mix(mul(zombie_voice(k, f0, [(750, 3, 1.0), (1250, 4, 0.7), (2700, 5, 0.25)], rasp=1.1, fry=0.7), shape(k, 0.02, 0.22)),
                    gain(mul(gurgle(k, 30), shape(k, 0.02, 0.3)), 0.3)), 0.85)
 print("v2 wrote reload, groan1-3, attack")
+
+
+# --- v3: gun-foley reloads. Real reloads are mostly sharp broadband clicks with short metal ringing
+# and friction, very little low tone. Own RNG so the sounds above stay identical. ---
+r3 = random.Random(23)
+
+
+def noise3(k):
+    return [r3.uniform(-1, 1) for _ in range(k)]
+
+
+def highpass(x, cutoff):
+    lo = lowpass(x, cutoff)
+    return [a - b for a, b in zip(x, lo)]
+
+
+def tick(dur=0.012, tau=0.0009, hp=2500):
+    k = n(dur)
+    return mul(highpass(noise3(k), hp), env_exp(k, tau, 0.0002))
+
+
+def metal(dur, freqs, tau):
+    k = n(dur)
+    return mix(*[gain(mul(sine(k, lambda i, f=f: f), env_exp(k, tau / (1 + j * 0.5), 0.0003)), 1.0 / (1 + 0.6 * j))
+                 for j, f in enumerate(freqs)])
+
+
+def body(dur, f, q, tau):
+    k = n(dur)
+    return mul(bandpass(noise3(k), f, q), env_exp(k, tau, 0.0005))
+
+
+def friction(dur, f, q=1.6):
+    k = n(dur)
+    rough = lowpass(noise3(k), 90)
+    m = max(1e-6, max(abs(s) for s in rough))
+    x = bandpass(noise3(k), f, q)
+    return [s * (0.55 + 0.45 * abs(r) / m) for s, r in zip(mul(x, shape(k, 0.008, dur * 0.4)), rough)]
+
+
+def chk(loud, freqs, tau, body_f=900, body_g=0.8):
+    # one mechanical impact: transient + metal ring + a little hollow body
+    return mix(gain(tick(), 1.4 * loud), gain(metal(0.25, freqs, tau), 0.5 * loud), gain(body(0.12, body_f, 2.2, 0.018), body_g * loud))
+
+
+# pistol: mag release, mag slides out and clatters on the ground, new mag slides in and seats (two-stage),
+# slide pulled back and released hard
+pistol = mix(
+    gain(chk(0.6, [3900, 6200], 0.006, 1800, 0.3), 0.9),
+    pad(gain(friction(0.11, 2400, 2.0), 0.35), 0.03),
+    pad(gain(mix(chk(0.5, [1900, 3100], 0.02, 600, 1.0), pad(chk(0.25, [2300], 0.015, 700, 0.7), 0.06)), 0.45), 0.42),
+    pad(gain(friction(0.08, 1800, 1.8), 0.4), 0.6),
+    pad(mix(chk(0.8, [2800, 4600], 0.012, 1100), pad(chk(1.0, [2600, 4300, 6900], 0.016, 950), 0.022)), 0.68),
+    pad(mix(gain(tick(), 0.7), pad(gain(friction(0.06, 3000, 2.2), 0.5), 0.005)), 0.9),
+    pad(chk(1.5, [2500, 4100, 6300, 8200], 0.03, 1000, 1.0), 1.02),
+)
+save("reload", pistol, 0.85)
+
+# shotgun: one shell pushed into the tube (plastic hull slides, clicks past the shell latch)
+shell = mix(gain(friction(0.06, 1500, 1.4), 0.45), pad(chk(0.9, [3300, 5600], 0.01, 650, 1.0), 0.05))
+save("shell_in", shell, 0.7)
+
+# shotgun pump: heavy slide racked back (clack) then slammed forward (bigger clack)
+rack = mix(gain(tick(), 0.6), gain(friction(0.08, 900, 1.3), 0.6),
+           pad(chk(1.0, [1600, 2900, 4400], 0.03, 520, 1.3), 0.075))
+fwd = mix(gain(friction(0.07, 1100, 1.3), 0.55), pad(chk(1.3, [1700, 3100, 4700, 6400], 0.035, 480, 1.5), 0.06))
+save("pump", mix(rack, pad(fwd, 0.17)), 0.85)
+print("v3 wrote reload, shell_in, pump")
+
+
+# --- v5: looting sounds, three takes picked at random. Hands digging through a bag or box:
+# crinkly rustle, soft knocks of things shifting, a cardboard flap, sometimes a faint tin or glass tink. ---
+r5 = random.Random(57)
+
+
+def n5(k):
+    return [r5.uniform(-1, 1) for _ in range(k)]
+
+
+def rustle(dur, f):
+    # crinkle: bright filtered noise chopped by fast random grains
+    k = n(dur)
+    x = bandpass(n5(k), f, 0.9)
+    grains, g = [], 0.0
+    for i in range(k):
+        if r5.random() < 0.004:
+            g = r5.uniform(0.4, 1.0)
+        g *= 0.9985
+        grains.append(g)
+    return mul(mul(x, grains), shape(k, 0.02, dur * 0.4))
+
+
+def knock(f, tau=0.014):
+    k = n(0.09)
+    return mix(gain(mul(bandpass(n5(k), f, 2.5), env_exp(k, tau, 0.0008)), 1.0), gain(mul(highpass(n5(k), 3000), env_exp(k, 0.0007, 0.0002)), 0.25))
+
+
+def flap():
+    k = n(0.12)
+    return mul(lowpass(n5(k), lambda i: 900 * math.exp(-i / SR / 0.03) + 150), env_exp(k, 0.03, 0.002))
+
+
+def tink(f):
+    return gain(metal(0.2, [f, f * 2.76], 0.04), 0.18)
+
+
+for take in range(3):
+    parts = [gain(rustle(r5.uniform(0.3, 0.45), r5.uniform(2600, 4200)), 0.5)]
+    for _ in range(r5.randint(2, 3)):
+        parts.append(pad(gain(knock(r5.uniform(380, 750)), r5.uniform(0.5, 0.9)), r5.uniform(0.02, 0.35)))
+    if take != 1:
+        parts.append(pad(gain(flap(), 0.7), r5.uniform(0.0, 0.25)))
+    if take == 2:
+        parts.append(pad(tink(r5.uniform(2200, 3400)), r5.uniform(0.15, 0.3)))
+    save("loot%d" % (take + 1), mix(*parts), 0.6)
+print("v5 wrote loot1-3")
+
+
+# --- v6: running footsteps on gritty pavement: a dull heel thud plus a short gravel crunch, two takes ---
+r6 = random.Random(61)
+for take in range(2):
+    k = n(0.14)
+    thud = mul(lowpass([r6.uniform(-1, 1) for _ in range(k)], lambda i: 500 * math.exp(-i / SR / 0.02) + 90), env_exp(k, 0.025, 0.002))
+    crunch = mix(*[pad(gain(mul(bandpass([r6.uniform(-1, 1) for _ in range(n(0.02))], r6.uniform(2500, 5000), 1.5), env_exp(n(0.02), 0.004, 0.0005)), r6.uniform(0.2, 0.5)), r6.uniform(0.0, 0.06))
+                   for _ in range(6)])
+    save("step%d" % (take + 1), mix(gain(thud, 1.0), crunch), 0.5)
+print("v6 wrote step1-2")

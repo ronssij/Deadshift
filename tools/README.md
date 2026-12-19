@@ -7,3 +7,10 @@ The art is drawn by code in `lookdev/index.html`. To re-export after changing it
 3. `godot --headless --import --path .` to re-import.
 
 Character sheets: 80x64 cells, anchor (40,42), rows S,SW,W,NW,N,NE,E,SE, one column per frame.
+
+## Title music and logo
+
+- `python3 tools/make_music.py` synthesizes `assets/music/title.wav`, a 48 s seamless loop (drone, pad, music box, wind). No samples.
+- `python3 tools/make_logo.py` draws `assets/ui/logo.png` from the game's own pixel font.
+
+Re-import in Godot after running either (`godot --headless --import --path .`).

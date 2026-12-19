@@ -24,7 +24,7 @@ var aim := Vector2(1, 1).normalized()
 var search_t := 0.0
 var hurt_t := 0.0
 var flash: PointLight2D
-var light_on := true
+var light_on := false  # starts off: the beam gives Rook away, so switching it on is the player's call
 var weapon := "pistol"  # "pistol" | "shotgun" | "bat"
 var goto_path := PackedVector2Array()
 var stance := 0  # 0 standing, 1 crouched, 2 crawling (prone)
@@ -61,6 +61,15 @@ func tick(delta: float) -> void:
 
 	var ctl: Dictionary = main.demo_input() if main.demo else _player_input()
 	var mv: Vector2 = ctl.move
+	# bikes: interact gets on (when there's no loot right here) and off again
+	if not main.demo and Input.is_action_just_pressed("interact"):
+		if riding != null:
+			main.dismount()
+		elif main.loot_near(wpos) == null and main.bike_near(wpos) != null:
+			main.mount(main.bike_near(wpos))
+	if riding != null:
+		_ride(mv, delta)
+		return
 	var aiming: bool = ctl.fire and weapon != "bat" and not main.place_mode
 	# stance: running stands Rook up; fighting from prone brings him up to a crouch
 	if ctl.get("crouch", false):
@@ -78,6 +87,8 @@ func tick(delta: float) -> void:
 
 	if action != "":
 		action_t += delta
+		if action == "reload":
+			_reload_sounds()
 		if action == "reload" and action_t >= 1.2:
 			var n := mini(mag - ammo, reserve)
 			ammo += n
@@ -90,22 +101,30 @@ func tick(delta: float) -> void:
 			if action_t >= 0.55:
 				action = ""
 	elif ctl.reload and weapon != "bat" and ammo < mag and reserve > 0:
-		_start("reload")
-		main.sfx("reload", wpos, -4.0)
+		_start_reload()
 	elif ctl.melee:
 		_start("melee")
 		melee_hit = false
 		main.sfx("swing", wpos, -6.0)
+		main.noise(wpos, 35.0)
 	elif aiming and fire_cd <= 0.0:
 		if ammo > 0:
 			_shoot()
 		elif reserve > 0:
-			_start("reload")
-			main.sfx("reload", wpos, -4.0)
+			_start_reload()
 		else:
 			fire_cd = 0.35
 			main.sfx("dry", wpos, -6.0)
 
+	# walking is silent; running feet slap the ground: you hear each step and zombies close by hear it too
+	step_noise -= delta
+	step_snd -= delta
+	if running and step_snd <= 0.0:
+		step_snd = 0.27
+		main.sfx("step%d" % randi_range(1, 2), wpos, -14.0, randf_range(0.9, 1.1))
+	if running and step_noise <= 0.0:
+		step_noise = 0.5
+		main.noise(wpos, 110.0)  # running is loud: zombies this close hear it and give chase
 	var speed: float = 62.0 if running else (minf(26.0, STANCE_SPEED[stance] * 0.75) if aiming or action != "" else STANCE_SPEED[stance])
 	if mv != Vector2.ZERO:
 		move(mv * speed * delta)
@@ -144,6 +163,9 @@ func tick(delta: float) -> void:
 	# search loot
 	var spot = main.loot_near(wpos)
 	if ctl.interact and spot != null:
+		# rummaging makes noise every half second while searching, as loud as the spot is
+		if int(search_t / 0.5) != int((search_t + delta) / 0.5) or search_t == 0.0:
+			main.loot_rummage(spot)
 		search_t += delta
 		if search_t >= 1.5:
 			search_t = 0.0
@@ -155,12 +177,40 @@ func tick(delta: float) -> void:
 		main.meds -= 1
 		hp = minf(max_hp, hp + 40.0)
 
+	_aim_flash(delta)
+	sync()
+
+
+# riding: fast and fairly quiet (the chain rattles a little), but no fighting, searching or crouching
+var riding = null  # the bike Dictionary Rook is on, or null
+const BIKE_SPEED := 100.0
+
+
+func _ride(mv: Vector2, delta: float) -> void:
+	stance = 0
+	search_t = 0.0
+	action = ""
+	step_noise -= delta
+	if mv != Vector2.ZERO:
+		move(mv * BIKE_SPEED * delta)
+		facing = facing_from(mv)
+		play("ride", 0.0, true, 5.0)
+		if step_noise <= 0.0:
+			step_noise = 0.5
+			main.noise(wpos, 30.0)
+	else:
+		play("ride_idle", 2.0)
+	update_anim(delta)
+	_aim_flash(delta)
+	sync()
+
+
+func _aim_flash(delta: float) -> void:
 	# flashlight points where Rook faces (8 directions), turning smoothly; the cursor doesn't steer it
 	var face_dir := Vector2.from_angle(PI / 4 + facing * PI / 4)
 	flash.rotation = lerp_angle(flash.rotation, main.iso(face_dir).angle(), minf(1.0, delta * 12.0))
 	# the beam starts at Rook's hand: chest height, a little out in front of the body
 	flash.position = Vector2(0, STANCE_HAND_Y[stance]) + Vector2.from_angle(flash.rotation) * HAND_REACH
-	sync()
 
 
 func equip(w: String) -> void:
@@ -208,7 +258,7 @@ func _shoot() -> void:
 	main.sfx("shot", wpos, -3.0)
 	if not hit.is_empty():
 		hit.z.damage(BULLET_DMG * hit.z.t.bullet, dir)
-	main.noise(wpos, 130.0)
+	main.noise(wpos, 130.0, true)
 
 
 func walk_to(p: Vector2) -> void:
@@ -234,7 +284,7 @@ func _shotgun() -> void:
 		if not hit.is_empty():
 			hit.z.damage(16.0 * hit.z.t.bullet, dir)
 	main.sfx("shotgun", wpos, 0.0)
-	main.noise(wpos, 220.0)
+	main.noise(wpos, 220.0, true)
 
 
 func _aim_point(mv := Vector2.ZERO) -> Vector2:
@@ -254,6 +304,8 @@ func _aim_point(mv := Vector2.ZERO) -> Vector2:
 func _player_input() -> Dictionary:
 	var v := Input.get_vector("left", "right", "up", "down")
 	var mv: Vector2 = main.screen_dir_to_world(v)
+	if not goto_path.is_empty() and v.length() < 0.35:
+		mv = Vector2.ZERO  # a worn stick resting off-centre mustn't cancel a walk (to a click, or to a build spot)
 	if mv != Vector2.ZERO:
 		goto_path.clear()
 	elif not goto_path.is_empty():
@@ -267,7 +319,7 @@ func _player_input() -> Dictionary:
 		"fire": Input.is_action_pressed("fire"),
 		"run": Input.is_action_pressed("run"),
 		"reload": Input.is_action_just_pressed("reload"),
-		"melee": Input.is_action_just_pressed("melee") or (weapon == "bat" and Input.is_action_pressed("fire") and not main.place_mode),
+		"melee": (Input.is_action_just_pressed("melee") and not main.melee_block) or (weapon == "bat" and Input.is_action_pressed("fire") and not main.place_mode),
 		"interact": Input.is_action_pressed("interact"),
 		"heal": Input.is_action_just_pressed("heal"),
 		"crouch": Input.is_action_just_pressed("crouch") or _l3_tap(),
@@ -294,6 +346,15 @@ func _l3_hold() -> bool:
 	return false
 
 
+# true while the flashlight beam is actually on screen (switched on and dark enough to show)
+func light_shown() -> bool:
+	return flash.visible
+
+
+var step_noise := 0.0
+var step_snd := 0.0
+
+
 func stealth() -> float:
 	# how far zombies notice Rook, as a share of the normal distance
 	return [1.0, 0.6, 0.35][stance]
@@ -304,6 +365,8 @@ func hurt(d: float) -> void:
 		return
 	hp -= d
 	hurt_t = 0.3
+	if riding != null:
+		main.dismount()  # a hit knocks Rook off the bike
 	# controller rumble: harder hits shake harder; a long heavy one if this hit kills Rook
 	var k := clampf(d / 20.0, 0.3, 1.0)
 	main.shake = maxf(main.shake, k)
@@ -316,4 +379,26 @@ func hurt(d: float) -> void:
 		dead = true
 		spr.modulate = Color(0.6, 0.2, 0.2)
 		spr.rotation = PI / 2
-		main.end_game("Rook is down.")
+		main.end_game(main.player_name + " is down.")
+
+
+# Pistol: one recorded-style mag swap. Shotgun: a click per shell pushed into the tube, then the pump.
+var reload_cues: Array = []  # [time, sound], played as the reload reaches each time
+
+
+func _start_reload() -> void:
+	_start("reload")
+	main.noise(wpos, 40.0)
+	reload_cues.clear()
+	if weapon == "shotgun":
+		var shells := mini(mag - ammo, reserve)
+		for i in shells:
+			reload_cues.append([0.08 + i * 0.8 / shells, "shell_in"])
+		reload_cues.append([0.95, "pump"])
+	else:
+		reload_cues.append([0.0, "reload"])
+
+
+func _reload_sounds() -> void:
+	while not reload_cues.is_empty() and action_t >= reload_cues[0][0]:
+		main.sfx(reload_cues.pop_front()[1], wpos, -4.0)

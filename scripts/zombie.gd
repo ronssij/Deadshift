@@ -22,6 +22,12 @@ var spd_mult := 1.0
 var voice := 1.0
 var groan_cd := 0.0
 var last_hit := -99.0
+var heard_t := 0.0  # seconds left to search a spot (target is then a Vector2)
+var chasing := false  # heard or saw Rook: follows him until he gets LOSE_DIST away
+const LOSE_DIST := 190.0  # day; Rook gets away once this far from a chaser
+const LOSE_DIST_NIGHT := 250.0
+const DAY_SIGHT := 55.0  # by day, zombies this close see Rook even crouched or crawling
+const WALKER_CHASE := 1.6  # walkers speed up on the chase (19 -> 30, still under Rook's walk of 40)
 
 
 func init(k: String) -> void:
@@ -56,6 +62,7 @@ func tick(delta: float) -> void:
 	think -= delta
 	repath -= delta
 	groan_cd -= delta
+	heard_t -= delta
 	if groan_cd <= 0.0:
 		groan_cd = randf_range(3.0, 7.0) if main.is_night else randf_range(6.0, 12.0)
 		if wpos.distance_to(main.hero.wpos) < 260.0:
@@ -90,11 +97,13 @@ func tick(delta: float) -> void:
 		if atk_t >= 0.6:
 			state = "move"
 			atk_cd = 0.5
-	elif target != null and d <= reach and atk_cd <= 0.0:
+	elif target != null and not target is Vector2 and d <= reach and atk_cd <= 0.0:
 		_start_attack()
 	else:
 		var dir := _steer(goal)
 		var spd: float = t.speed * spd_mult * (1.35 if frenzy > 0.0 else 1.0)
+		if chasing and kind == "walker":
+			spd *= WALKER_CHASE  # runners and crawlers keep their pace
 		if kind == "runner" and fmod(main.time + phase, 3.0) > 2.0:
 			spd *= 0.3
 		var moving := dir != Vector2.ZERO and (target != null or d > 6.0)
@@ -137,11 +146,33 @@ func _choose_target() -> void:
 	var h = main.hero
 	var aggro := 400.0 if frenzy > 0.0 else (170.0 if main.is_night else 80.0)
 	if frenzy <= 0.0:
-		aggro *= h.stealth()  # crouching and crawling keep Rook unseen from further away
-	if not h.dead and wpos.distance_to(h.wpos) < aggro:
+		# crouching and crawling keep Rook unseen from further away; by day a zombie close by still spots him
+		aggro = aggro * h.stealth() if main.is_night else maxf(aggro * h.stealth(), DAY_SIGHT)
+	if not h.dead and h.light_shown():
+		# a lit flashlight gives Rook away: a zombie caught in the beam sees him from far, others see the glow
+		var to_z: Vector2 = wpos - h.wpos
+		if to_z.length() < 300.0 and absf(h.aim.angle_to(to_z)) < 0.45:
+			aggro = maxf(aggro, 300.0)
+		else:
+			aggro *= 1.15
+	var dist: float = wpos.distance_to(h.wpos)
+	if not h.dead and dist < aggro:
+		chasing = true
+	if chasing and (h.dead or dist > (LOSE_DIST_NIGHT if main.is_night else LOSE_DIST)):
+		# Rook got away: search where he was last seen for a while
+		chasing = false
+		target = h.wpos + Vector2(randf_range(-20, 20), randf_range(-20, 20))
+		heard_t = 8.0
+	elif chasing:
 		target = "hero"
 	elif target is Dictionary and main.barricades.has(target):
 		pass
+	elif target is Vector2 and heard_t > 0.0 and wpos.distance_to(target) > 10.0:
+		pass  # still heading to where the noise came from
+	elif target is Vector2 and heard_t > 0.0:
+		wander_to = main.random_open_point(wpos, 40.0)  # got there: sniff around the spot a little
+		target = null
+		heard_t = 0.0
 	elif main.is_night:
 		target = "core"
 	else:
@@ -151,6 +182,8 @@ func _choose_target() -> void:
 
 
 func _goal() -> Vector2:
+	if target is Vector2:
+		return target
 	if target is String:
 		return main.hero.wpos if target == "hero" else main.CORE
 	if target is Dictionary:

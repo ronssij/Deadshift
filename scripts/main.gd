@@ -5,11 +5,12 @@ extends Node2D
 
 const SQ := 1.4142136
 const CELL := 8.0
-const CORE := Vector2(252, 500)
+const BASE_OFS := Vector2(810, 480)  # the base sits in the block beside the city-centre crossroads (lookdev BASE_OFS)
+const CORE := Vector2(252, 500) + BASE_OFS
 const CORE_MAX := 500.0
-const CORE_APPROACH := Vector2(236, 486)
-const DAY_LEN := 150.0
-const NIGHT_LEN := 120.0
+const CORE_APPROACH := Vector2(236, 486) + BASE_OFS
+const DAY_LEN := 480.0  # 8 min
+const NIGHT_LEN := 240.0  # 4 min
 const BARRICADE_COST := 10
 const BARRICADE_HP := 150.0
 
@@ -45,12 +46,6 @@ var hero_selected := false
 var lock_target = null  # zombie Rook auto-faces while selected
 var lock_manual := false  # target picked with a right-stick flick: keep it until it dies or gets away
 var pad_seen := false
-var pad_test := false
-var pad_seen_inputs := {}
-var pad_test_rects := {}
-var pad_b_hold := 0.0
-var pad_rumble_armed := false
-var help_test_rect := Rect2()
 
 var ZombieScript := preload("res://scripts/zombie.gd")
 var HeroScript := preload("res://scripts/hero.gd")
@@ -100,7 +95,6 @@ var kills := 0
 var spawn_left := 0
 var spawn_total := 0
 var spawn_cd := 0.0
-var light_device := true
 var game_over := false
 var over_why := ""
 var over_ms := 0  # restart input is ignored for a moment so a held trigger doesn't skip the screen
@@ -114,8 +108,21 @@ var demo_built := false
 
 func _ready() -> void:
 	demo = "--demo" in OS.get_cmdline_user_args()
-	# the Controls page opens on first launch only, not after "Try again"
-	show_help = not demo and not "--ghosttest" in OS.get_cmdline_user_args() and not Engine.has_meta("ds_restarted")
+	# the home page opens the game; "Try again" after a death skips it
+	home = not demo and OS.get_cmdline_user_args().is_empty() and not Engine.has_meta("ds_skip_home")
+	Engine.remove_meta("ds_skip_home")
+	var restore := Engine.has_meta("ds_load_save")
+	Engine.remove_meta("ds_load_save")
+	if restore:
+		home = false
+	_load_profile()
+	_load_slots()
+	# the intro plays once per launch, before the first home page; the music plays on every home page
+	intro = home and not Engine.has_meta("ds_intro_done")
+	Engine.set_meta("ds_intro_done", true)
+	if not demo:
+		_start_music(MUSIC_HOME_DB if home else MUSIC_GAME_DB)
+	show_help = false  # Controls page only on request (F1 / −); the corner hint says how to open it
 	_setup_input()
 	char_meta = JSON.parse_string(FileAccess.get_file_as_string("res://assets/chars/meta.json"))
 
@@ -136,6 +143,7 @@ func _ready() -> void:
 	world_node.y_sort_enabled = true
 	fx_node = _layer(10)
 	fx_node.draw.connect(_draw_fx)
+	_build_fog()
 	ambient = CanvasModulate.new()
 	add_child(ambient)
 	ghost_layer = CanvasLayer.new()  # own layer so night darkness doesn't dim the silhouettes
@@ -148,7 +156,7 @@ func _ready() -> void:
 
 	hero = HeroScript.new()
 	hero.main = self
-	hero.wpos = Vector2(165, 440)
+	hero.wpos = Vector2(165, 440) + BASE_OFS
 	world_node.add_child(hero)
 	hero.init()
 	cam = Camera2D.new()
@@ -165,6 +173,8 @@ func _ready() -> void:
 	for i in 8:
 		spawn_zombie(_spawn_point_day(), "walker")
 	show_msg("Day 1. Scavenge the town, then get back to the base before dark.")
+	if restore and save_info != null:
+		load_game()
 	if "--ghosttest" in OS.get_cmdline_user_args():  # check: hero behind shop, zombie behind car
 		hero.wpos = Vector2(OS.get_environment("GX").to_float(), OS.get_environment("GY").to_float()) if OS.get_environment("GX") != "" else Vector2(100, 90)
 		spawn_zombie(Vector2(205, 80), "walker")
@@ -173,7 +183,6 @@ func _ready() -> void:
 			cam.zoom = Vector2.ONE * OS.get_environment("CAMZ").to_float()
 	if demo:
 		phase_t = DAY_LEN - 4.0
-		light_device = false
 
 
 func _layer(z: int) -> Node2D:
@@ -197,8 +206,11 @@ const XH_HOME := 10.0  # crosshair this close to Rook counts as parked: auto loc
 var cam_drag := false
 
 
+var melee_block := false  # set when B closes a menu; cleared once B is let go
+
+
 func _unhandled_input(e: InputEvent) -> void:
-	if paused or show_help or inv_open or pad_test or game_over:
+	if home or paused or show_help or inv_open or game_over:
 		return
 	# Mouse camera: middle-drag or two-finger swipe pans, wheel or pinch zooms, Space snaps back to Rook.
 	if e is InputEventMouseButton:
@@ -260,6 +272,8 @@ func _update_crosshair(delta: float, vp: Vector2) -> void:
 	if rs.length() > 0.0:
 		xh_move_ms = Time.get_ticks_msec()
 		pad_xhair += rs * rs.length() * 260.0 * delta / z
+	elif place_mode:
+		pass  # building: the spot stays where the stick left it
 	elif Time.get_ticks_msec() - xh_move_ms > AIM_SHOW_MS:
 		pad_xhair = Vector2.ZERO  # left alone until it faded: park it so auto lock-on comes back (camera stays put)
 	elif pad_xhair.length() < XH_HOME * 1.8:  # released near Rook: snap home
@@ -316,10 +330,85 @@ func _occluded(a) -> bool:
 	return false
 
 
+# ---------- fog of war ----------
+# Far parts of the map sit under drifting haze: thick where Rook has never been, thinner where he has
+# explored. Zombies out in the fog are hidden. The fog closes in at night.
+const FOG_ON := false  # off for now, see BACKLOG.md
+const FOG_CELL := 8.0
+const FOG_SEE := 150.0  # explored radius around Rook
+var fog_rect: ColorRect
+var fog_mat: ShaderMaterial
+var fog_img: Image
+var fog_tex: ImageTexture
+var fog_cell := Vector2i(-9999, -9999)
+var fog_outer := 250.0
+
+
+func _build_fog() -> void:
+	if not FOG_ON:
+		return
+	var node := _layer(9)  # above the world, below tracers and the crosshair
+	fog_rect = ColorRect.new()
+	fog_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fog_rect.light_mask = 0  # street lamps and the flashlight don't light the fog itself
+	node.add_child(fog_rect)
+	fog_mat = ShaderMaterial.new()
+	fog_mat.shader = load("res://scripts/fog.gdshader")
+	fog_rect.material = fog_mat
+	var n := int(ceil((map_info.gmax - map_info.gmin) / FOG_CELL))
+	fog_img = Image.create(n, n, false, Image.FORMAT_L8)
+	fog_tex = ImageTexture.create_from_image(fog_img)
+	fog_mat.set_shader_parameter("explored", fog_tex)
+	fog_mat.set_shader_parameter("gmin", float(map_info.gmin))
+	fog_mat.set_shader_parameter("gsize", n * FOG_CELL)
+
+
+func _update_fog(delta: float) -> void:
+	if not FOG_ON:
+		return
+	var c := Vector2i(((hero.wpos - Vector2(GMIN, GMIN)) / FOG_CELL).floor())
+	if c != fog_cell:
+		fog_cell = c
+		var r := int(FOG_SEE / FOG_CELL)
+		var n := fog_img.get_width()
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var p := c + Vector2i(dx, dy)
+				if dx * dx + dy * dy <= r * r and p.x >= 0 and p.y >= 0 and p.x < n and p.y < n:
+					fog_img.set_pixel(p.x, p.y, Color.WHITE)
+		fog_tex.update(fog_img)
+	# smaller clear circle at night
+	var want := 190.0 if is_night else 250.0
+	fog_outer = lerpf(fog_outer, want, minf(1.0, delta * 0.5))
+	fog_mat.set_shader_parameter("outer", fog_outer)
+	fog_mat.set_shader_parameter("inner", fog_outer - 110.0)
+	fog_mat.set_shader_parameter("hero_w", hero.wpos)
+	fog_mat.set_shader_parameter("t", time)
+	fog_mat.set_shader_parameter("tint", ambient.color)  # fog darkens with the day/night light like the town
+	var half := get_viewport_rect().size / (2.0 * cam.zoom.x) + Vector2(40, 40)
+	fog_rect.position = cam.get_screen_center_position() - half
+	fog_rect.size = half * 2.0
+
+
+func fog_seen(p: Vector2) -> bool:
+	if not FOG_ON:
+		return true
+	var c := Vector2i(((p - Vector2(GMIN, GMIN)) / FOG_CELL).floor())
+	var n := fog_img.get_width()
+	return c.x >= 0 and c.y >= 0 and c.x < n and c.y < n and fog_img.get_pixel(c.x, c.y).r > 0.5
+
+
+func in_fog(p: Vector2) -> bool:
+	if not FOG_ON:
+		return false
+	return p.distance_to(hero.wpos) > fog_outer - 20.0
+
+
 func _update_ghosts() -> void:
 	hero.ghost.visible = not hero.dead and _occluded(hero)
 	for z in zombies:
-		z.ghost.visible = not z.dead and _occluded(z)
+		z.visible = not in_fog(z.wpos)
+		z.ghost.visible = z.visible and not z.dead and _occluded(z)
 
 
 var sfx_cache := {}
@@ -335,6 +424,7 @@ func sfx(name: String, w: Vector2, db := 0.0, pitch := 1.0) -> void:
 	p.volume_db = db
 	p.pitch_scale = pitch * randf_range(0.92, 1.08)
 	p.max_distance = 520.0
+	p.bus = "Sfx"
 	add_child(p)
 	p.play()
 	p.finished.connect(p.queue_free)
@@ -381,7 +471,10 @@ func _build_props() -> void:
 	for p in props:
 		var w := Vector2(p.x, p.y)
 		var i := int(p.i)
-		var gate := w == Vector2(148, 360) or w == Vector2(192, 360)
+		if p.get("bike", 0) > 0:
+			_add_bike(w, Vector2(0, 1) if p.bike == 2 else Vector2(1, 0))
+			continue
+		var gate := w == Vector2(148, 360) + BASE_OFS or w == Vector2(192, 360) + BASE_OFS
 		var s := _prop_sprite("res://assets/props/p%d.png" % i, Vector2(p.ax, p.ay), w)
 		s.light_mask = 2
 		world_node.add_child(s)
@@ -409,6 +502,821 @@ func _build_props() -> void:
 				_add_light(iso(w + Vector2(wv[0], wv[1])) - Vector2(0, wv[2] * 0.866), 20.0, Color(1, 0.75, 0.45), 0.9, "win")
 
 
+# ---------- bikes ----------
+var bikes: Array = []  # {pos, facing, spr}
+var ride_hint_until := 0.0
+
+
+func _add_bike(p: Vector2, dir: Vector2) -> void:
+	var s := Sprite2D.new()
+	s.texture = tex("res://assets/chars/bike.png")
+	s.region_enabled = true
+	s.offset = Vector2(char_meta.cell[0] / 2.0 - char_meta.anchor[0], char_meta.cell[1] / 2.0 - char_meta.anchor[1])
+	s.light_mask = 2
+	world_node.add_child(s)
+	var b := {"pos": p, "facing": posmod(roundi((dir.angle() - PI / 4) / (PI / 4)), 8), "spr": s}
+	_place_bike(b)
+	bikes.append(b)
+
+
+func _place_bike(b: Dictionary) -> void:
+	b.spr.position = iso(b.pos)
+	b.spr.region_rect = Rect2(0, b.facing * char_meta.cell[1], char_meta.cell[0], char_meta.cell[1])
+
+
+func bike_near(p: Vector2):
+	for b in bikes:
+		if b.spr.visible and b.pos.distance_to(p) < 16.0:
+			return b
+	return null
+
+
+func mount(b: Dictionary) -> void:
+	hero.riding = b
+	hero.wpos = push_out(b.pos, hero.radius)
+	hero.facing = b.facing
+	b.spr.visible = false
+	ride_hint_until = time + 3.0
+	sfx("click", b.pos, -10.0)
+
+
+func dismount() -> void:
+	var b: Dictionary = hero.riding
+	hero.riding = null
+	b.pos = hero.wpos
+	b.facing = hero.facing
+	_place_bike(b)
+	b.spr.visible = true
+	hero.wpos = push_out(hero.wpos + Vector2.from_angle(PI / 4 + hero.facing * PI / 4).orthogonal() * 7.0, hero.radius)
+
+
+# ---------- home page, save and load ----------
+# One save slot. It is written at dawn, when pausing and when the window closes, and deleted when the run ends.
+const SLOTS := 3
+var slot := 1  # the slot this run saves to
+var slots: Array = []  # each slot's saved run (Dictionary) or null
+var home_del := 0  # slot waiting for "delete?" confirmation, 0 = none
+
+
+func _slot_path(i: int) -> String:
+	return "user://save%d.json" % i
+
+
+func _load_slots() -> void:
+	# the old single save becomes slot 1
+	if FileAccess.file_exists("user://save.json") and not FileAccess.file_exists(_slot_path(1)):
+		DirAccess.rename_absolute("user://save.json", _slot_path(1))
+	slots.clear()
+	for i in range(1, SLOTS + 1):
+		slots.append(JSON.parse_string(FileAccess.get_file_as_string(_slot_path(i))) if FileAccess.file_exists(_slot_path(i)) else null)
+	slot = Engine.get_meta("ds_slot", 1)
+	save_info = slots[slot - 1]
+
+
+func _home_delete_request() -> void:
+	var it: String = _home_items()[clampi(home_sel, 0, _home_items().size() - 1)]
+	if it.begins_with("slot") and slots[int(it.right(1)) - 1] != null:
+		home_del = int(it.right(1))
+		home_sel = 1  # "No" first
+const PROFILE_PATH := "user://profile.cfg"
+var home := false
+var home_sel := 0
+var home_edit := false  # typing the name
+var home_edit_ms := 0
+var home_rows: Array = []  # [rect, item] for mouse clicks
+var player_name := "Rook"
+var save_info = null  # the saved run (Dictionary) or null
+var light_ok := false  # dark enough for the flashlight
+
+
+func _load_profile() -> void:
+	var cf := ConfigFile.new()
+	if cf.load(PROFILE_PATH) == OK:
+		player_name = _clean_name(str(cf.get_value("player", "name", "Rook")))
+		music_level = clampi(int(cf.get_value("audio", "music", 7)), 0, 10)
+		music_on = bool(cf.get_value("audio", "music_on", true))
+		sound_level = clampi(int(cf.get_value("audio", "sound", 8)), 1, 10)
+
+
+# names keep letters, digits, spaces and - ' . only (a stray key like ` doesn't end up as the name)
+func _clean_name(s: String) -> String:
+	var out := ""
+	for ch in s:
+		if ch == " " or ch in "-'." or (ch.to_upper() != ch.to_lower()) or ch.is_valid_int():
+			out += ch
+	out = out.left(14).strip_edges()
+	return out if out != "" else "Rook"
+
+
+func _saved_when(d: Dictionary) -> String:
+	var t: float = d.phase_t
+	var h := fmod(19.0 + 11.0 * t / NIGHT_LEN, 24.0) if d.night else 6.0 + 13.0 * t / DAY_LEN
+	return "%s %d, %02d:%02d" % ["Night" if d.night else "Day", int(d.day), int(h), int(fmod(h, 1.0) * 60.0)]
+
+
+# ---------- pause menu: resume, save any time, restart from the last save (asks first) ----------
+var pause_sel := 0
+var pause_confirm := false
+var pause_rows: Array = []  # [rect, item]
+var pause_note := ""
+var pause_note_ms := 0
+
+
+func _pause_items() -> Array:
+	return ["yes", "no"] if pause_confirm else ["resume", "save", "restart", "settings", "title"]
+
+
+func _pause_tick() -> void:
+	var items := _pause_items()
+	pause_sel = clampi(pause_sel, 0, items.size() - 1)
+	var k := 1 if pause_confirm else 0
+	if Input.is_action_just_pressed("nav_down") or (pause_confirm and Input.is_action_just_pressed("nav_right")):
+		pause_sel = (pause_sel + 1) % items.size()
+	if Input.is_action_just_pressed("nav_up") or (pause_confirm and Input.is_action_just_pressed("nav_left")):
+		pause_sel = (pause_sel - 1 + items.size()) % items.size()
+	var m: Vector2 = hud.ctl.get_local_mouse_position()
+	var pick := ""
+	for r in pause_rows:
+		if r[0].has_point(m) and Time.get_ticks_msec() - mouse_move_ms < 100:
+			pause_sel = items.find(r[1])
+	if Input.is_action_just_pressed("nav_ok"):
+		pick = items[pause_sel]
+	if Input.is_action_just_pressed("goto"):
+		for r in pause_rows:
+			if r[0].has_point(m):
+				pick = r[1]
+				if pick == "music":
+					_music_click(r[0], m)
+					pick = ""
+	if not pause_confirm and items[pause_sel] == "music":
+		_music_row_input(Rect2())
+	if pick == "music":
+		_set_music(music_level if music_level > 0 else 5, not music_on or music_level == 0)
+	match pick:
+		"resume":
+			paused = false
+		"save":
+			save_game()
+			pause_note = "Saved: " + _saved_when(save_info)
+			pause_note_ms = Time.get_ticks_msec()
+		"restart":
+			if save_info != null:
+				pause_confirm = true
+				pause_sel = 1  # "No" is the safe default
+		"settings":
+			show_help = true
+			set_sel = 0
+			set_tab = 0
+			help_tab = -1
+		"title":
+			save_game()  # keep the run, so the slot can be continued from the main menu
+			get_tree().reload_current_scene()
+		"yes":
+			Engine.set_meta("ds_skip_home", true)
+			Engine.set_meta("ds_load_save", true)
+			get_tree().reload_current_scene()
+		"no":
+			pause_confirm = false
+			pause_sel = 2
+	if k != (1 if pause_confirm else 0):
+		pause_rows.clear()
+
+
+func _draw_pause(vp: Vector2) -> void:
+	var c: Control = hud.ctl
+	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.45))
+	var W := 220.0
+	var items := _pause_items()
+	pause_rows.clear()
+	if pause_confirm:
+		var H := 92.0
+		var r := Rect2(((vp - Vector2(W + 40, H)) / 2.0).floor(), Vector2(W + 40, H))
+		c.draw_style_box(_sb(C_PANEL, C_AMBER), r)
+		_t(r.position + Vector2(0, 20), "RESTART FROM LAST SAVE?", 8, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+		_t(r.position + Vector2(0, 36), "Back to " + _saved_when(save_info) + ".", 7, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+		_t(r.position + Vector2(0, 48), "Everything since then is lost.", 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+		for i in 2:
+			var b := Rect2(r.position + Vector2(20 + i * (r.size.x - 40) / 2.0 + 4 * i, 60), Vector2((r.size.x - 48) / 2.0, 22))
+			var sel := i == pause_sel
+			c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if sel else C_PANEL, (C_RED if i == 0 else C_AMBER) if sel else C_EDGE, 3), b)
+			_t(b.position + Vector2(0, 15), ["YES, RESTART", "NO"][i], 8, C_TEXT if sel else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, b.size.x)
+			pause_rows.append([b, items[i]])
+		return
+	var y := vp.y / 2.0 - 70
+	_t(Vector2(0, y), "PAUSED", 14, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+	for i in items.size():
+		var it: String = items[i]
+		var r := Rect2((vp.x - W) / 2.0, y + 14 + i * 26, W, 22)
+		var sel := i == pause_sel
+		var off := it == "restart" and save_info == null
+		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if sel else C_PANEL, C_AMBER if sel else C_EDGE, 3), r)
+		if it == "music":
+			_draw_music_row(r.grow_individual(0, 1, 0, 0), sel)
+			pause_rows.append([r, it])
+			continue
+		var txt: String = {"resume": "RESUME", "save": "SAVE GAME", "restart": "RESTART FROM LAST SAVE", "settings": "SETTINGS", "title": "MAIN MENU"}[it]
+		_t(r.position + Vector2(10, 15), txt, 8, C_MUTE if off else (C_AMBER if sel else C_TEXT))
+		var sub := ""
+		if it == "restart":
+			sub = "no save yet" if off else _saved_when(save_info)
+		elif it == "title":
+			sub = "saves first"
+		_t(r.position + Vector2(0, 14), sub, 6, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 10)
+		pause_rows.append([r, it])
+	if pause_note != "" and Time.get_ticks_msec() - pause_note_ms < 2500:
+		_t(Vector2(0, y + 14 + items.size() * 26 + 10), pause_note, 7, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+	_t(Vector2(0, vp.y - 14), ("D-pad move   A select   + / B resume" if pad_active else "Arrows / mouse move   Enter / click select   Esc resume"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+
+
+func _home_items() -> Array:
+	if home_del > 0:
+		return ["del_yes", "del_no"]
+	var a := []
+	for i in range(1, SLOTS + 1):
+		a.append("slot%d" % i)
+	return a + ["name", "music", "quit"]
+
+
+func _home_tick() -> void:
+	var items := _home_items()
+	home_sel = clampi(home_sel, 0, items.size() - 1)
+	if home_edit:
+		if home_kb:
+			_kb_tick()
+		return
+	if Time.get_ticks_msec() - home_edit_ms < 200:
+		return
+	if Input.is_action_just_pressed("nav_down"):
+		home_sel = (home_sel + 1) % items.size()
+	if Input.is_action_just_pressed("nav_up"):
+		home_sel = (home_sel - 1 + items.size()) % items.size()
+	var m: Vector2 = hud.ctl.get_local_mouse_position()
+	var pick := ""
+	for r in home_rows:
+		if r[0].has_point(m) and Time.get_ticks_msec() - mouse_move_ms < 100:
+			home_sel = items.find(r[1])
+	if Input.is_action_just_pressed("nav_ok") or Input.is_action_just_pressed("restart"):
+		pick = items[home_sel]
+	if Input.is_action_just_pressed("goto"):
+		for r in home_rows:
+			if r[0].has_point(m):
+				pick = r[1]
+				if pick == "music":
+					_music_click(r[0], m)
+					pick = ""
+	if items[home_sel] == "music":
+		_music_row_input(Rect2())
+	if pick == "music":
+		_set_music(music_level if music_level > 0 else 5, not music_on or music_level == 0)
+	if pick.begins_with("slot"):
+		slot = int(pick.right(1))
+		Engine.set_meta("ds_slot", slot)
+		save_info = slots[slot - 1]
+		home = false
+		_stop_music()
+		if save_info != null:
+			load_game(true)
+		else:
+			show_msg("Day 1. Scavenge the town, then get back to the base before dark.")
+	match pick:
+		"del_yes":
+			DirAccess.remove_absolute(_slot_path(home_del))
+			slots[home_del - 1] = null
+			home_sel = home_del - 1
+			home_del = 0
+		"del_no":
+			home_sel = home_del - 1
+			home_del = 0
+		"name":
+			home_edit = true
+			home_kb = pad_active  # controller: on-screen keyboard
+			kb_was = player_name
+			kb_sel = Vector2i.ZERO
+		"quit":
+			get_tree().quit()
+
+
+# on-screen keyboard for naming with a controller: D-pad moves, A types, DEL deletes, + or DONE keeps it, B backs out
+const KB_ROWS := ["ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ-'. ", "0123456789"]
+const KB_KEYS := ["CAPS", "DEL", "CLEAR", "DONE"]
+var kb_caps := false  # caps lock: every letter capital
+var home_kb := false
+var kb_sel := Vector2i.ZERO  # column, row; row KB_ROWS.size() is the DEL / DONE row
+var kb_rows: Array = []  # [rect, char or key] for mouse clicks
+var kb_was := ""  # the name before editing, put back when B backs out
+
+
+func _finish_name() -> void:
+	home_edit = false
+	home_kb = false
+	home_edit_ms = Time.get_ticks_msec()
+	player_name = _clean_name(player_name)
+	var cf := ConfigFile.new()
+	cf.set_value("player", "name", player_name)
+	cf.save(PROFILE_PATH)
+
+
+func _kb_type(k: String) -> void:
+	if k == "DEL":
+		player_name = player_name.left(-1)
+	elif k == "CLEAR":
+		player_name = ""
+	elif k == "DONE":
+		_finish_name()
+	elif k == "CAPS":
+		kb_caps = not kb_caps
+	elif player_name.length() < 14:
+		player_name += k if _kb_upper() else k.to_lower()
+
+
+# letters come out small; caps lock makes them capital
+func _kb_upper() -> bool:
+	return kb_caps
+
+
+func _kb_tick() -> void:
+	var nrow: int = KB_ROWS.size() + 1
+	var width := func(r: int) -> int: return KB_KEYS.size() if r == KB_ROWS.size() else KB_ROWS[r].length()
+	if Input.is_action_just_pressed("nav_down"):
+		kb_sel.y = (kb_sel.y + 1) % nrow
+	if Input.is_action_just_pressed("nav_up"):
+		kb_sel.y = (kb_sel.y - 1 + nrow) % nrow
+	if Input.is_action_just_pressed("nav_right"):
+		kb_sel.x += 1
+	if Input.is_action_just_pressed("nav_left"):
+		kb_sel.x -= 1
+	kb_sel.x = posmod(kb_sel.x, width.call(kb_sel.y)) if Input.is_action_just_pressed("nav_left") or Input.is_action_just_pressed("nav_right") else mini(kb_sel.x, width.call(kb_sel.y) - 1)
+	var m: Vector2 = hud.ctl.get_local_mouse_position()
+	if Input.is_action_just_pressed("goto"):
+		for r in kb_rows:
+			if r[0].has_point(m):
+				_kb_type(r[1])
+				return
+	if Input.is_action_just_pressed("nav_ok"):
+		_kb_type(KB_KEYS[kb_sel.x] if kb_sel.y == KB_ROWS.size() else KB_ROWS[kb_sel.y][kb_sel.x])
+	elif Input.is_action_just_pressed("back"):
+		player_name = kb_was
+		_finish_name()
+	elif Input.is_action_just_pressed("pause"):
+		_finish_name()
+
+
+# text followed by a blinking 1-pixel caret, like a text field
+func _caret_text(p: Vector2, s: String, col: Color) -> void:
+	_t(p, s, 8, col)
+	if Time.get_ticks_msec() / 500 % 2 == 0:
+		hud.ctl.draw_rect(Rect2(p + Vector2(_tw(s, 8) + 1, -8), Vector2(1, 9)), col)
+
+
+func _draw_kb(vp: Vector2, y: float) -> void:
+	var c: Control = hud.ctl
+	kb_rows.clear()
+	var K := 18.0
+	var W := K * 10 + 20
+	var r := Rect2((vp.x - W) / 2.0, y, W, K * (KB_ROWS.size() + 1) + 34)
+	c.draw_style_box(_sb(Color(0.05, 0.06, 0.07, 0.97), C_AMBER), r)
+	# the name sits in a text field with a thin caret after the last letter
+	var fr := Rect2(r.position + Vector2(10, 5), Vector2(W - 20, 14))
+	c.draw_style_box(_sb(Color(0, 0, 0, 0.5), C_EDGE, 2), fr)
+	_t(fr.position + Vector2(5, 10), "NAME", 6, C_MUTE)
+	_caret_text(fr.position + Vector2(34, 10.5), player_name, C_AMBER)
+	for ri in KB_ROWS.size() + 1:
+		var keys: Array = KB_KEYS if ri == KB_ROWS.size() else Array(KB_ROWS[ri].split(""))
+		var kw := (K * 10) / keys.size() if ri == KB_ROWS.size() else K
+		for ci in keys.size():
+			var b := Rect2(r.position + Vector2(10 + ci * kw, 22 + ri * K), Vector2(kw - 2, K - 2))
+			var sel := kb_sel == Vector2i(ci, ri)
+			c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if sel else C_PANEL, C_AMBER if sel else C_EDGE, 2), b)
+			var lab: String = "SPACE" if keys[ci] == " " else keys[ci]
+			if ri < KB_ROWS.size() and lab != "SPACE" and not _kb_upper():
+				lab = lab.to_lower()
+			var kc := C_AMBER if sel or (lab == "CAPS" and kb_caps) else C_TEXT
+			if lab == "CAPS" and kb_caps and not sel:  # lit while on
+				c.draw_style_box(_sb(Color(0.2, 0.14, 0.04, 0.95), C_AMBER, 2), b)
+			if lab == "SPACE":  # a little space-bar bracket
+				c.draw_rect(Rect2(b.position + Vector2(4, 10), Vector2(b.size.x - 8, 1)), kc)
+				c.draw_rect(Rect2(b.position + Vector2(4, 8), Vector2(1, 2)), kc)
+				c.draw_rect(Rect2(b.position + Vector2(b.size.x - 5, 8), Vector2(1, 2)), kc)
+			else:
+				_t(b.position + Vector2(0, 12), lab, 8, kc, HORIZONTAL_ALIGNMENT_CENTER, b.size.x)
+			kb_rows.append([b, keys[ci]])
+	_t(Vector2(0, r.end.y + 10), "D-pad move   A type   + done   B back", 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+
+
+func _name_input(e: InputEvent) -> void:
+	if not (e is InputEventKey) or not e.pressed:
+		return
+	get_viewport().set_input_as_handled()
+	home_kb = false  # typing on a real keyboard hides the on-screen one
+	if e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE]:
+		_finish_name()
+	elif e.keycode == KEY_BACKSPACE:
+		player_name = player_name.left(-1)
+	elif e.unicode >= 32 and player_name.length() < 14 and _clean_name("a" + char(e.unicode)) == "a" + char(e.unicode):
+		player_name += char(e.unicode)
+
+
+# --- intro: an emergency broadcast breaking up, a loading bar, "press Enter",
+# then the logo flickers on under a dying light and rises to the home page ---
+const LOGO := preload("res://assets/ui/logo.png")
+const MUSIC := preload("res://assets/music/title.wav")
+const LOAD_FROM := 5.2  # loading bar runs from here...
+const PRESS_AT := 7.9  # ...to here, where the intro waits for Enter / A / a click
+const LOGO_FROM := 8.0  # the logo reveal starts once the player presses
+const INTRO_LEN := 11.6
+const BROADCAST := [
+	[0.6, "EMERGENCY BROADCAST SYSTEM"],
+	[1.6, "...all residents are advised to remain indoors..."],
+	[2.9, "...do not approach the infected. do not attempt to fight them..."],
+	[4.1, "...this is not a drill. stay tuned for further instructions."],
+]
+var intro := false
+var intro_t := 0.0
+var music: AudioStreamPlayer
+
+
+# music volume (0-10) and on/off, set from the home page or the pause menu, kept in the profile.
+# It runs through its own "Music" bus, so the setting covers the home page and play alike.
+var music_level := 7
+var music_on := true
+var sound_level := 8  # sound effects: volume only, 1-10, never muted
+var set_sel := 0  # Settings page focus: 0 music, 1 sounds
+var set_tab := 0  # Settings page tab: 0 audio, 1 controls
+var set_tabs: Array = []  # tab rects, for clicks
+const MUSIC_HOME_DB := -6.0
+const MUSIC_GAME_DB := -15.0  # quieter under play, so groans and gunshots stay in front
+
+
+func _start_music(target_db: float) -> void:
+	for bn in ["Music", "Sfx"]:
+		if AudioServer.get_bus_index(bn) < 0:
+			AudioServer.add_bus()
+			AudioServer.set_bus_name(AudioServer.bus_count - 1, bn)
+	_apply_music()
+	var st: AudioStreamWAV = MUSIC
+	st.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	st.loop_end = int(st.get_length() * st.mix_rate)
+	music = AudioStreamPlayer.new()
+	music.stream = st
+	music.bus = "Music"
+	music.volume_db = -40.0
+	add_child(music)
+	music.play()
+	create_tween().tween_property(music, "volume_db", target_db, 3.0)
+
+
+# once a run starts the music drops back under the game
+func _stop_music() -> void:
+	if music != null:
+		create_tween().tween_property(music, "volume_db", MUSIC_GAME_DB, 2.5)
+
+
+func _apply_music() -> void:
+	var b := AudioServer.get_bus_index("Music")
+	if b < 0:
+		return
+	AudioServer.set_bus_mute(b, not music_on or music_level == 0)
+	AudioServer.set_bus_volume_db(b, linear_to_db(music_level / 10.0) if music_level > 0 else -80.0)
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Sfx"), linear_to_db(sound_level / 10.0))
+
+
+func _set_sound(level: int) -> void:
+	sound_level = clampi(level, 1, 10)
+	_apply_music()
+	var cf := ConfigFile.new()
+	cf.load(PROFILE_PATH)
+	cf.set_value("audio", "sound", sound_level)
+	cf.save(PROFILE_PATH)
+
+
+func _set_music(level: int, on: bool) -> void:
+	music_level = clampi(level, 0, 10)
+	music_on = on
+	_apply_music()
+	var cf := ConfigFile.new()
+	cf.load(PROFILE_PATH)
+	cf.set_value("audio", "music", music_level)
+	cf.set_value("audio", "music_on", music_on)
+	cf.save(PROFILE_PATH)
+
+
+# left / right change the level, A / Enter / a click on the label turn it on or off, a click on the bar sets it
+func _music_row_input(r: Rect2) -> void:
+	if Input.is_action_just_pressed("nav_left"):
+		_set_music(music_level - 1, true)
+	if Input.is_action_just_pressed("nav_right"):
+		_set_music(music_level + 1, true)
+
+
+func _music_click(r: Rect2, m: Vector2) -> void:
+	var bar := _music_bar_rect(r)
+	if bar.grow(2).has_point(m):
+		_set_music(int(ceil((m.x - bar.position.x) / bar.size.x * 10.0)), true)
+	else:
+		_set_music(music_level, not music_on)
+
+
+func _music_bar_rect(r: Rect2) -> Rect2:
+	return Rect2(r.end.x - 10 - 70, r.position.y + r.size.y / 2.0 - 3, 70, 6)
+
+
+func _draw_music_row(r: Rect2, sel: bool) -> void:
+	_draw_level_row(r, "MUSIC", music_level, music_on and music_level > 0, sel)
+
+
+func _draw_level_row(r: Rect2, label: String, level: int, on: bool, sel: bool) -> void:
+	var c: Control = hud.ctl
+	_t(r.position + Vector2(10, 14), label, 8, C_AMBER if sel else C_TEXT)
+	var bar := _music_bar_rect(r)
+	for i in 10:
+		var lit := on and i < level
+		c.draw_rect(Rect2(bar.position + Vector2(i * 7, 0), Vector2(5, bar.size.y)), (C_AMBER if sel else C_TEXT) if lit else C_TRACK)
+	_t(Vector2(bar.position.x - 40, r.position.y + 13), "off" if not on else "%d%%" % (level * 10), 6, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, 34)
+
+
+func _intro_tick(delta: float) -> void:
+	var press := Input.is_action_just_pressed("nav_ok") or Input.is_action_just_pressed("goto") or Input.is_action_just_pressed("back") or Input.is_action_just_pressed("pause") or Input.is_action_just_pressed("restart")
+	if intro_t < PRESS_AT:
+		intro_t = minf(intro_t + delta, PRESS_AT)
+		if press and intro_t > 0.3:
+			intro_t = PRESS_AT  # skip the broadcast and the bar, straight to "press Enter"
+	elif intro_t < LOGO_FROM:
+		if press:
+			intro_t = LOGO_FROM
+	else:
+		intro_t += delta
+		if intro_t >= INTRO_LEN or (press and intro_t > LOGO_FROM + 0.3):
+			intro = false
+			home_edit_ms = Time.get_ticks_msec()  # the press doesn't also pick a menu item
+
+
+# pseudo-random on/off flicker of a dying light; settles to steady after `until`
+func _flicker(t: float, until: float) -> float:
+	if t >= until:
+		return 1.0
+	var k := t / until
+	var on := sin(t * 37.0) + sin(t * 23.0 + 1.3) + sin(t * 61.0 + 2.1) > 1.6 - 2.6 * k
+	return (0.9 if on else 0.08 * k)
+
+
+func _logo_pos(vp: Vector2) -> Vector2:
+	return Vector2(((vp.x - LOGO.get_width()) / 2.0), vp.y * 0.24 - LOGO.get_height() + 6).floor()
+
+
+func _draw_logo(p: Vector2, a := 1.0) -> void:
+	hud.ctl.draw_texture(LOGO, p, Color(1, 1, 1, a))
+
+
+# loading progress for the bar: quick bursts with short stalls, like a real load
+func _load_k(t: float) -> float:
+	var k := clampf(t / (PRESS_AT - LOAD_FROM - 0.3), 0.0, 1.0)
+	return clampf(k + 0.06 * sin(k * 19.0) * (1.0 - k), 0.0, 1.0)
+
+
+const LOAD_STEPS := ["loading assets", "building the town", "loading saved gameplay", "waking the dead", "ready"]
+
+
+func _load_bar(vp: Vector2) -> Rect2:
+	return Rect2(floorf((vp.x - 150) / 2.0), vp.y - 44, 150, 5)  # small, near the bottom
+
+
+func _draw_loading(vp: Vector2, t: float) -> void:
+	var c: Control = hud.ctl
+	var k := _load_k(t)
+	var bar := _load_bar(vp)
+	# segmented bar: 25 cells, lit ones red, the newest one flashing
+	var cells := 25
+	var cw := bar.size.x / cells
+	var lit := int(k * cells)
+	c.draw_rect(bar.grow(2), Color(0.35, 0.3, 0.28, 0.6), false, 1.0)
+	for i in cells:
+		var r := Rect2(Vector2(bar.position.x + i * cw + 0.5, bar.position.y).floor(), Vector2(floorf(cw - 1.0), bar.size.y))
+		var col := C_TRACK
+		if i < lit:
+			col = Color(0.62, 0.1, 0.08)
+		elif i == lit and k < 1.0:
+			col = Color(0.95, 0.4, 0.25, 0.4 + 0.4 * sin(t * 14.0))
+		c.draw_rect(r, col)
+	var step: String = LOAD_STEPS[mini(int(k * (LOAD_STEPS.size() - 1)), LOAD_STEPS.size() - 1)]
+	if k < 1.0:
+		step += ".".repeat(int(t * 3.0) % 4)
+	_t(bar.position + Vector2(0, bar.size.y + 10), step, 6, C_MUTE)
+	_t(bar.position + Vector2(0, bar.size.y + 10), "%d%%" % int(k * 100.0), 6, C_AMBER, HORIZONTAL_ALIGNMENT_RIGHT, bar.size.x)
+
+
+func _draw_intro(vp: Vector2) -> void:
+	var c: Control = hud.ctl
+	var t := intro_t
+	var fade_bg := clampf((t - LOGO_FROM - 2.2) / 1.4, 0.0, 1.0)  # the town shows through at the end
+	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, lerpf(1.0, 0.55, fade_bg)))
+	if t < LOGO_FROM:
+		# broadcast: typed lines, with static and a rolling bar; it stays up while the game loads
+		for b in BROADCAST:
+			var lt: float = t - b[0]
+			if lt <= 0.0:
+				continue
+			var s: String = b[1]
+			var shown := s.left(int(lt * 38.0))
+			var y := vp.y * 0.36 + BROADCAST.find(b) * 14
+			var col := C_RED if BROADCAST.find(b) == 0 else C_MUTE
+			if randf() < 0.04 and shown.length() < s.length():
+				shown = shown.left(maxi(0, shown.length() - randi_range(2, 6)))  # dropout
+			_t(Vector2(0, y), shown, 7, col, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+		for i in 40:
+			c.draw_rect(Rect2(randf() * vp.x, randf() * vp.y, randf_range(1, 6), 1), Color(1, 1, 1, randf_range(0.03, 0.12)))
+		var bar := fmod(t * 90.0, vp.y + 40) - 20
+		c.draw_rect(Rect2(0, bar, vp.x, 14), Color(1, 1, 1, 0.025))
+	if t > 4.6 and t < 5.0:  # the signal dies in a burst of static
+		for i in 300:
+			c.draw_rect(Rect2(randf() * vp.x, randf() * vp.y, 2, 1), Color(1, 1, 1, randf_range(0.1, 0.4)))
+	if t >= LOAD_FROM and t < LOGO_FROM:
+		_draw_loading(vp, t - LOAD_FROM)
+	if t >= PRESS_AT and t < LOGO_FROM:
+		if int(Time.get_ticks_msec() / 500) % 2 == 0:
+			_t(Vector2(0, _load_bar(vp).position.y - 10), "PRESS  A  TO  START" if pad_active else "PRESS  ENTER  TO  START", 8, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+	if t >= LOGO_FROM:
+		# the logo flickers on at double size in a soft warm glow, then shrinks up to its home-page spot
+		var lt := t - LOGO_FROM
+		var a := _flicker(lt, 1.8)
+		var rise := clampf((lt - 2.2) / 1.4, 0.0, 1.0)
+		rise = rise * rise * (3.0 - 2.0 * rise)
+		var sc := lerpf(2.0, 1.0, rise)
+		var sz := LOGO.get_size() * sc
+		var home_pos := _logo_pos(vp)
+		var mid := (vp - sz) / 2.0 - Vector2(0, 8)
+		var p := mid.lerp(home_pos, rise).floor()
+		var ctr := p + sz / 2.0
+		var glow := a * (1.0 - rise)
+		for i in 28:  # soft glow: stacked faint ellipses, widest first
+			var k := 1.0 - i / 28.0
+			var rx := sz.x * (0.45 + 0.9 * k)
+			c.draw_set_transform(ctr, 0.0, Vector2(1.0, 0.38))
+			c.draw_circle(Vector2.ZERO, rx, Color(0.85, 0.35, 0.12, 0.011 * glow))
+		c.draw_set_transform(Vector2.ZERO)
+		for i in 22:  # embers drifting up through the glow
+			var q := fmod(lt * (0.12 + (i % 5) * 0.03) + i * 0.137, 1.0)
+			var ex := ctr.x + (fmod(i * 53.7, 1.0 * sz.x * 1.4) - sz.x * 0.7) + sin(lt * 1.3 + i) * 6.0
+			var ey := ctr.y + sz.y * 1.2 - q * sz.y * 3.2
+			c.draw_rect(Rect2(Vector2(ex, ey).floor(), Vector2(1, 1)), Color(1, 0.6, 0.25, 0.8 * glow * sin(q * PI)))
+		# a thin rule that grows out from under the logo
+		var rule := clampf((lt - 0.9) / 0.8, 0.0, 1.0) * (1.0 - rise)
+		var rw := sz.x * 0.8 * rule
+		c.draw_rect(Rect2(Vector2(ctr.x - rw / 2.0, p.y + sz.y + 6).floor(), Vector2(rw, 1).floor()), Color(0.75, 0.2, 0.12, 0.8 * a))
+		c.draw_texture_rect(LOGO, Rect2(p, sz.floor()), false, Color(1, 1, 1, a))
+	if t > 0.8 and (t < PRESS_AT or t >= LOGO_FROM):
+		_t(Vector2(0, vp.y - 8), "A / Enter skip" if pad_active else "Enter / click skip", 6, Color(C_MUTE, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, vp.x - 8)
+
+
+func _draw_home(vp: Vector2) -> void:
+	var c: Control = hud.ctl
+	if intro:
+		_draw_intro(vp)
+		return
+	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.55))
+	_draw_logo(_logo_pos(vp))
+	_t(Vector2(0, vp.y * 0.24 + 14), "Scavenge by day. Hold the base by night.", 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+	var items := _home_items()
+	home_rows.clear()
+	var W := 220.0
+	var y := vp.y * 0.24 + 32
+	if home_del > 0:
+		var d: Dictionary = slots[home_del - 1]
+		var cr := Rect2((vp.x - W - 40) / 2.0, y, W + 40, 92)
+		c.draw_style_box(_sb(C_PANEL, C_RED), cr)
+		_t(cr.position + Vector2(0, 20), "DELETE SLOT %d?" % home_del, 8, C_RED, HORIZONTAL_ALIGNMENT_CENTER, cr.size.x)
+		_t(cr.position + Vector2(0, 36), "%s, %s." % [str(d.get("name", "")), _saved_when(d)], 7, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, cr.size.x)
+		_t(cr.position + Vector2(0, 48), "This run is gone for good.", 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, cr.size.x)
+		for i in 2:
+			var b := Rect2(cr.position + Vector2(20 + i * (cr.size.x - 40) / 2.0 + 4 * i, 60), Vector2((cr.size.x - 48) / 2.0, 22))
+			var s2 := i == home_sel
+			c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if s2 else C_PANEL, (C_RED if i == 0 else C_AMBER) if s2 else C_EDGE, 3), b)
+			_t(b.position + Vector2(0, 15), ["YES, DELETE", "NO"][i], 8, C_TEXT if s2 else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, b.size.x)
+			home_rows.append([b, items[i]])
+		_t(Vector2(0, vp.y - 14), ("D-pad move   A select   B back" if pad_active else "Arrows / mouse move   Enter / click select   Esc back"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+		return
+	for i in items.size():
+		var it: String = items[i]
+		var r := Rect2((vp.x - W) / 2.0, y + i * 22, W, 19)
+		var sel := i == home_sel
+		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if sel else C_PANEL, C_AMBER if sel else C_EDGE, 3), r)
+		if it == "music":
+			_draw_music_row(r, sel)
+			home_rows.append([r, it])
+			continue
+		var txt: String = {"name": "NAME", "quit": "QUIT"}.get(it, "")
+		var sub := ""
+		if it.begins_with("slot"):
+			var d = slots[int(it.right(1)) - 1]
+			txt = ("SLOT %s  " % it.right(1)) + ("CONTINUE" if d != null else "NEW GAME")
+			sub = "%s  Day %d" % [str(d.get("name", "")), int(d.day)] if d != null else "empty"
+		elif it == "name":
+			txt = "NAME  " + ("" if home_edit else player_name)
+			if home_edit and not home_kb:
+				_caret_text(r.position + Vector2(10 + _tw(txt, 8), 14), player_name, C_AMBER)
+			sub = "type, Enter to keep" if home_edit else "change"
+		_t(r.position + Vector2(10, 14), txt, 8, C_AMBER if sel else C_TEXT)
+		_t(r.position + Vector2(0, 13), sub, 6, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 10)
+		home_rows.append([r, it])
+	if home_kb:
+		c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.5))
+		_draw_kb(vp, y + 10)
+		return
+	_t(Vector2(0, vp.y - 14), ("D-pad move   A select   X delete slot" if pad_active else "Arrows / mouse move   Enter / click select   Delete: delete slot"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		save_game()
+
+
+func save_game() -> void:
+	if demo or home or game_over or hero == null:
+		return
+	var h = hero
+	var d := {
+		"name": player_name, "day": day, "night": is_night, "phase_t": phase_t, "core_hp": core_hp,
+		"scrap": scrap, "meds": meds, "kills": kills, "searches": searches_done, "spawn": [spawn_left, spawn_total, spawn_cd],
+		"hero": {"pos": [h.wpos.x, h.wpos.y], "hp": h.hp, "ammo": h.ammo, "reserve": h.reserve, "mag": h.mag, "stash": h.stash,
+			"gun": h.gun, "shotgun": h.has_shotgun, "weapon": h.weapon, "light": h.light_on, "stance": h.stance, "facing": h.facing,
+			"bike": bikes.find(h.riding)},
+		"loot": loot.map(func(l): return [l.searched, l.get("items")]),
+		"barricades": barricades.map(func(b): return [b.c.x, b.c.y, b.v, b.hp]),
+		"bikes": bikes.map(func(b): return [b.pos.x, b.pos.y, b.facing]),
+		"zombies": zombies.filter(func(z): return not z.dead).map(func(z): return [z.wpos.x, z.wpos.y, z.kind, z.hp, z.max_hp, z.spd_mult]),
+	}
+	var f := FileAccess.open(_slot_path(slot), FileAccess.WRITE)
+	f.store_string(JSON.stringify(d))
+	f.close()
+	save_info = d
+	slots[slot - 1] = d
+
+
+func load_game(morning := false) -> void:
+	var d: Dictionary = save_info
+	player_name = str(d.get("name", player_name))
+	day = int(d.day)
+	is_night = d.night
+	phase_t = d.phase_t
+	core_hp = d.core_hp
+	scrap = int(d.scrap)
+	meds = int(d.meds)
+	kills = int(d.kills)
+	searches_done = int(d.searches)
+	spawn_left = int(d.spawn[0])
+	spawn_total = int(d.spawn[1])
+	spawn_cd = d.spawn[2]
+	var s: Dictionary = d.hero
+	var h = hero
+	h.hp = s.hp
+	h.gun = s.gun
+	h.ammo = int(s.ammo)
+	h.reserve = int(s.reserve)
+	h.mag = int(s.mag)
+	for g in s.stash:
+		h.stash[g] = [int(s.stash[g][0]), int(s.stash[g][1])]
+	h.has_shotgun = s.shotgun
+	h.weapon = s.weapon
+	h.light_on = s.light
+	h.stance = int(s.stance)
+	h.facing = int(s.facing)
+	for i in mini(loot.size(), d.loot.size()):
+		loot[i].searched = d.loot[i][0]
+		loot[i].erase("items")
+		var it = d.loot[i][1]
+		if it != null:
+			loot[i]["items"] = {"ammo": int(it.ammo), "scrap": int(it.scrap), "meds": int(it.meds), "shells": int(it.shells), "shotgun": it.shotgun}
+	for b in d.barricades:
+		_add_barricade(Vector2(b[0], b[1]), b[2], b[3])
+	for i in mini(bikes.size(), d.bikes.size()):
+		bikes[i].pos = Vector2(d.bikes[i][0], d.bikes[i][1])
+		bikes[i].facing = int(d.bikes[i][2])
+		_place_bike(bikes[i])
+	for z in zombies.duplicate():
+		remove_zombie(z)
+	for z in d.zombies:
+		spawn_zombie(Vector2(z[0], z[1]), z[2])
+		zombies[-1].hp = z[3]
+		zombies[-1].max_hp = z[4]
+		zombies[-1].spd_mult = z[5]
+	if int(s.bike) >= 0 and int(s.bike) < bikes.size():
+		mount(bikes[int(s.bike)])
+	h.wpos = Vector2(s.pos[0], s.pos[1])
+	h.sync()
+	cam.position = iso(h.wpos)
+	if morning:
+		# picking a run back up from the home page always starts at 6:00 on the saved day;
+		# a save made at night goes back to that day's morning and the horde is gone
+		if is_night:
+			for z in zombies.duplicate():
+				remove_zombie(z)
+			for i in 8:
+				spawn_zombie(_spawn_point_day(), "walker")
+		is_night = false
+		phase_t = 0.0
+		spawn_left = 0
+	show_msg("Welcome back, %s. %s %d." % [player_name, "Night" if is_night else "Day", day])
+
+
 func _add_occluder(p: Dictionary, w: Vector2) -> void:
 	# Footprint diamond blocks the flashlight. Chain-link (thin) and small props let light through.
 	var x0: float = p.fp[0]
@@ -417,7 +1325,7 @@ func _add_occluder(p: Dictionary, w: Vector2) -> void:
 	var y1: float = p.fp[3]
 	if p.h < 14 or x0 >= x1 or minf(x1 - x0, y1 - y0) < 2.2 or (x1 - x0) * (y1 - y0) < 40.0:
 		return
-	if w == Vector2(148, 360) or w == Vector2(192, 360):
+	if w == Vector2(148, 360) + BASE_OFS or w == Vector2(192, 360) + BASE_OFS:
 		return
 	var poly := OccluderPolygon2D.new()
 	poly.polygon = PackedVector2Array([iso(w + Vector2(x0, y0)), iso(w + Vector2(x1, y0)), iso(w + Vector2(x1, y1)), iso(w + Vector2(x0, y1))])
@@ -575,9 +1483,6 @@ func game_hour() -> float:
 
 
 func light_hour() -> float:
-	if light_device:
-		var t := Time.get_time_dict_from_system()
-		return t.hour + t.minute / 60.0
 	return game_hour()
 
 
@@ -593,36 +1498,28 @@ func _update_lights() -> void:
 		l.light.energy = e
 		l.light.visible = e > 0.01
 	hero.flash.energy = 1.3 * nk
-	hero.flash.visible = nk > 0.01 and not hero.dead and hero.light_on
+	# the flashlight only works at night and in the last 20 s of dusk; daylight switches it off
+	light_ok = is_night or DAY_LEN - phase_t < 20.0
+	if not light_ok:
+		hero.light_on = false
+	hero.flash.visible = not hero.dead and hero.light_on
 
 
 # ---------- game loop ----------
 
 func _process(delta: float) -> void:
 	# mouse crosshair only while the mouse is in use (always on menus so they can be clicked)
-	var menu := pad_test or show_help or inv_open or paused or game_over
+	var menu := home or show_help or inv_open or paused or game_over
 	var want := Input.MOUSE_MODE_VISIBLE if menu or (not pad_active and Time.get_ticks_msec() - mouse_move_ms < AIM_SHOW_MS) else Input.MOUSE_MODE_HIDDEN
 	if Input.mouse_mode != want:
 		Input.mouse_mode = want
-	if pad_test:
-		# B closes after a short flash (so it still shows as working); both triggers squeezed = rumble test
-		if pad_b_hold > 0.0:
-			pad_b_hold += delta
-			if pad_b_hold > 0.3:
-				if OS.get_environment("DS_PADLOG") != "":
-					print("TESTER closed by B")
-				pad_test = false
-				pad_b_hold = 0.0
-		var trig := false
-		for d in Input.get_connected_joypads():
-			if Input.get_joy_axis(d, JOY_AXIS_TRIGGER_LEFT) > 0.8 and Input.get_joy_axis(d, JOY_AXIS_TRIGGER_RIGHT) > 0.8:
-				trig = true
-				if not pad_rumble_armed:
-					Input.start_joy_vibration(d, 1.0, 1.0, 0.8)
-		pad_rumble_armed = trig
-		if Input.is_action_just_pressed("goto"):
-			_pad_test_click(hud.ctl.get_local_mouse_position())
-		Input.action_release("pause")  # don't let + or Esc pause the game on the way out
+	if home:
+		hud.msg.visible = false
+		if intro:
+			_intro_tick(delta)
+		else:
+			_home_tick()
+		_update_lights()
 		hud.ctl.queue_redraw()
 		return
 	if game_over:
@@ -634,33 +1531,59 @@ func _process(delta: float) -> void:
 		var ready := Time.get_ticks_msec() - over_ms > 900
 		var click := Input.is_action_just_pressed("goto") and over_btn.has_point(hud.ctl.get_local_mouse_position())
 		if ready and (Input.is_action_just_pressed("restart") or Input.is_action_just_pressed("nav_ok") or click):
-			Engine.set_meta("ds_restarted", true)
+			Engine.set_meta("ds_skip_home", true)
 			get_tree().reload_current_scene()
 		_update_hud()
 		fx_node.queue_redraw()
 		return
-	if Input.is_action_just_pressed("back") and (show_help or inv_open or paused):
+	if Input.is_action_just_pressed("back") and paused and pause_confirm:
+		pause_confirm = false
+	elif Input.is_action_just_pressed("back") and (show_help or inv_open or paused):
 		# controller B works like Esc: closes the Controls page, the inventory, or the pause screen
 		show_help = false
 		inv_open = false
 		paused = false
-	elif Input.is_action_just_pressed("help") or (paused and not show_help and Input.is_action_just_pressed("nav_ok") and pad_active):
+		melee_block = true  # B is also melee: the press that closes a menu must not swing the bat
+	elif Input.is_action_just_pressed("help"):
 		show_help = not show_help
 		inv_open = false
 		help_tab = -1
 	elif show_help:
-		# switch tabs: Tab / LB / RB / arrow keys, or click a tab
-		var cur := help_tab if help_tab >= 0 else (1 if pad_active else 0)
-		if Input.is_action_just_pressed("inventory") or Input.is_action_just_pressed("build") or Input.is_action_just_pressed("left") or Input.is_action_just_pressed("right"):
-			help_tab = 1 - cur
+		# Settings: Tab / LB / RB switch Audio and Controls. Audio: up / down pick Music or Sounds,
+		# left / right set the level, A / Enter mutes music. Controls: left / right switch keyboard and controller.
+		if Input.is_action_just_pressed("inventory") or Input.is_action_just_pressed("build"):
+			set_tab = 1 - set_tab
+		var d := int(Input.is_action_just_pressed("nav_right")) - int(Input.is_action_just_pressed("nav_left"))
+		if set_tab == 0:
+			if Input.is_action_just_pressed("nav_up") or Input.is_action_just_pressed("nav_down"):
+				set_sel = 1 - set_sel
+			if d != 0:
+				if set_sel == 0:
+					_set_music(music_level + d, true)
+				else:
+					_set_sound(sound_level + d)
+			if Input.is_action_just_pressed("nav_ok") and set_sel == 0:
+				_set_music(music_level if music_level > 0 else 5, not music_on or music_level == 0)
+		elif d != 0:
+			help_tab = 1 - _ctl_tab()
 		if Input.is_action_just_pressed("goto"):
-			for t in help_tabs:
-				if t.rect.has_point(hud.ctl.get_local_mouse_position()):
-					help_tab = t.i
-			if cur == 1 and help_test_rect.has_point(hud.ctl.get_local_mouse_position()):
-				pad_test = true
-		if cur == 1 and Input.is_action_just_pressed("nav_ok"):
-			pad_test = true
+			var m: Vector2 = hud.ctl.get_local_mouse_position()
+			for t in set_tabs:
+				if t.rect.has_point(m):
+					set_tab = t.i
+			if set_tab == 1:
+				for t in help_tabs:
+					if t.rect.has_point(m):
+						help_tab = t.i
+			else:
+				for i in set_rows.size():
+					if set_rows[i].has_point(m):
+						set_sel = i
+						if i == 0:
+							_music_click(set_rows[i], m)
+						elif _music_bar_rect(set_rows[i]).grow(2).has_point(m):
+							var bar := _music_bar_rect(set_rows[i])
+							_set_sound(int(ceil((m.x - bar.position.x) / bar.size.x * 10.0)))
 	if (Input.is_action_just_pressed("inventory") or Input.is_action_just_pressed("inventory_home")) and not game_over and not show_help and not paused:
 		inv_open = not inv_open
 		inv_sel = ["pistol", "shotgun", "bat"].find(hero.weapon)
@@ -685,6 +1608,8 @@ func _process(delta: float) -> void:
 			inv_open = false
 		else:
 			paused = not paused
+			pause_confirm = false
+			pause_sel = 0
 	if Input.is_action_just_pressed("next_weapon") and not paused and not show_help:
 		var order := ["pistol", "shotgun", "bat"] if hero.has_shotgun else ["pistol", "bat"]
 		_equip(order[(order.find(hero.weapon) + 1) % order.size()])
@@ -700,6 +1625,8 @@ func _process(delta: float) -> void:
 				elif c.id != "scrap":
 					_equip(c.id)
 					inv_open = false
+	if paused and not show_help:
+		_pause_tick()
 	if paused or show_help or inv_open:
 		# the world is frozen: no camera, crosshair or other game controls until it's closed
 		_update_hud()
@@ -710,11 +1637,11 @@ func _process(delta: float) -> void:
 		var fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if fs else DisplayServer.WINDOW_MODE_FULLSCREEN)
 	if Input.is_action_just_pressed("flashlight") and not hero.dead:
-		hero.light_on = not hero.light_on
-		sfx("click", hero.wpos, -4.0)
-	if Input.is_action_just_pressed("light"):
-		light_device = not light_device
-		show_msg("Lighting: " + ("your device clock" if light_device else "game day/night cycle"))
+		if light_ok:
+			hero.light_on = not hero.light_on
+			sfx("click", hero.wpos, -4.0)
+		else:
+			show_msg("It's daylight. The flashlight works once it gets dark.")
 	if Input.is_action_just_pressed("skip") and not is_night:
 		phase_t = DAY_LEN
 	if Input.is_action_just_pressed("build") or Input.is_action_just_pressed("build_alt"):
@@ -722,7 +1649,7 @@ func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("rotate"):
 		place_vertical = not place_vertical
 	if place_mode and (Input.is_action_just_pressed("goto") or (pad_active and Input.is_action_just_pressed("fire"))):
-		_try_place(cursor_world())
+		_order_build(cursor_world())
 	elif not place_mode and not hero.dead and Input.is_action_just_pressed("goto") and _mouse_on_hero():
 		# clicking Rook selects him: while selected he turns to face the nearest dead and aims at it
 		hero_selected = not hero_selected
@@ -739,6 +1666,7 @@ func _process(delta: float) -> void:
 				target = l.pos
 			hero.walk_to(target)
 			goto_mark = target
+	_tick_build_order()
 	if hero.goto_path.is_empty():
 		goto_mark = Vector2.INF
 	_update_lock()
@@ -767,12 +1695,15 @@ func _process(delta: float) -> void:
 			spawn_cd = 2.0
 			spawn_zombie(_spawn_point_day(), "walker" if randf() < 0.8 else "crawler")
 
+	if melee_block and not Input.is_action_pressed("melee"):
+		melee_block = false
 	hero.tick(delta)
 	for z in zombies.duplicate():
 		z.tick(delta)
 	_separate()
 	_update_ghosts()
 	_update_camera(delta)
+	_update_fog(delta)
 
 	for f in fx:
 		f.t += delta
@@ -824,6 +1755,7 @@ func _start_day() -> void:
 		l.searched = false
 		l.erase("items")
 	show_msg("Dawn. You survived night %d. The town has been restocked." % (day - 1))
+	save_game()
 
 
 func _pick_type() -> String:
@@ -848,7 +1780,7 @@ func _spawn_point_day() -> Vector2:
 	var half: float = map_info.map / 2.0
 	for i in 12:
 		var p := random_open_point(Vector2(half, half), half)
-		if p.distance_to(hero.wpos) > 200.0 and not Rect2(30, 360, 240, 180).has_point(p):
+		if p.distance_to(hero.wpos) > 200.0 and not Rect2(Vector2(30, 360) + BASE_OFS, Vector2(240, 180)).has_point(p):
 			return p
 	return Vector2(map_info.map, map_info.map) * 0.8
 
@@ -910,14 +1842,20 @@ func scream(p: Vector2) -> void:
 	for z in zombies:
 		if not z.dead and z.wpos.distance_to(p) < 170.0:
 			z.frenzy = 7.0
+			z.chasing = true
 			z.target = "hero"
 
 
-func noise(p: Vector2, r: float) -> void:
+func noise(p: Vector2, r: float, gunfire := false) -> void:
+	# every noise is Rook's: zombies within earshot chase him until he gets far enough away (zombie.gd LOSE_DIST).
+	# Crouched or crawling, Rook's noises go unheard; only gunfire still carries.
+	if hero.stance != 0 and not gunfire:
+		return
 	for z in zombies:
-		if not z.dead and z.target == null and z.wpos.distance_to(p) < r:
-			z.target = "hero"
-			z.think = 2.0
+		if z.dead or z.wpos.distance_to(p) >= r or z.target is Dictionary:
+			continue
+		z.chasing = true
+		z.target = "hero"
 
 
 func raycast_zombie(o: Vector2, d: Vector2, rng: float) -> Dictionary:
@@ -976,6 +1914,9 @@ func end_game(why: String) -> void:
 	game_over = true
 	over_why = why
 	over_ms = Time.get_ticks_msec()
+	DirAccess.remove_absolute(_slot_path(slot))  # death is final: "Try again" starts a fresh run in this slot
+	slots[slot - 1] = null
+	save_info = null
 
 
 func show_msg(s: String) -> void:
@@ -1026,7 +1967,34 @@ func collect(l: Dictionary) -> void:
 		txt += "  +%d shells" % it.shells
 	searches_done += 1
 	fx.append({"type": "text", "pos": l.pos, "text": txt, "t": 0.0, "life": 2.0})
-	noise(l.pos, 60.0)
+	_loot_noise(l, 15.0 + 40.0 * loot_loudness(it))
+
+
+# how much noise a cache makes, from what's in it (0..1): scrap metal and a shotgun clank, loose rounds
+# and shells rattle, a pill bottle barely does
+func loot_loudness(it: Dictionary) -> float:
+	return clampf(it.scrap * 0.03 + it.ammo * 0.01 + it.shells * 0.025 + it.meds * 0.02 + (0.3 if it.shotgun else 0.0), 0.0, 1.0)
+
+
+# one rummage while searching: never the same twice, some quiet shuffles, now and then a clank
+func loot_rummage(l: Dictionary) -> void:
+	var v := loot_loudness(loot_items(l))
+	var k := randf_range(0.4, 1.2)
+	# speaker volume stays the same; how loud it is in the game shows only on screen (ring and tag)
+	sfx("loot%d" % randi_range(1, 3), l.pos, -10.0, randf_range(0.9, 1.1))
+	_loot_noise(l, (8.0 + 32.0 * v) * k)
+
+
+func _loot_noise(l: Dictionary, r: float) -> void:
+	r *= 0.7 if hero.stance > 0 else 1.0  # crouching while searching keeps it quieter
+	noise(l.pos, r)
+	var lvl := 0 if r < 16.0 else (1 if r < 28.0 else 2)  # judged per sound, so it changes as you search
+	l["last_lvl"] = lvl
+	l["last_t"] = time
+	fx.append({"type": "noise", "pos": l.pos, "r": r, "c": LOOT_TAG[lvl][1], "t": 0.0, "life": 0.6})
+
+
+const LOOT_TAG := [["QUIET", Color(0.45, 0.8, 0.5)], ["NOISY", Color(0.85, 0.63, 0.23)], ["LOUD", Color(0.85, 0.27, 0.2)]]
 
 
 # ---------- barricades ----------
@@ -1040,8 +2008,8 @@ func _place_center(m: Vector2) -> Vector2:
 	return Vector2(round(m.x / 4.0) * 4.0, round(m.y / 4.0) * 4.0)
 
 
-func _can_place(r: Rect2) -> bool:
-	if scrap < BARRICADE_COST or hero.wpos.distance_to(r.get_center()) > 60.0:
+func _can_place(r: Rect2, near := true) -> bool:
+	if scrap < BARRICADE_COST or (near and hero.wpos.distance_to(r.get_center()) > 60.0):
 		return false
 	if r.grow(hero.radius).has_point(hero.wpos):
 		return false
@@ -1054,13 +2022,57 @@ func _can_place(r: Rect2) -> bool:
 	return true
 
 
+# building where the player points (mouse or right stick): Rook walks over and puts it up when he gets there
+var build_order = null  # {c, v, stand} or null
+
+
+func _order_build(m: Vector2) -> void:
+	var c := _place_center(m)
+	var r := _barricade_rect(c, place_vertical)
+	if not _can_place(r, false):
+		sfx("dry", hero.wpos, -8.0)
+		return
+	# stand beside the long side facing Rook, out of the barricade's footprint
+	var side := Vector2(1, 0) if place_vertical else Vector2(0, 1)
+	var stand: Vector2 = c + side * signf(side.dot(hero.wpos - c) + 0.001) * (hero.radius + 7.0)
+	build_order = {"c": c, "v": place_vertical, "stand": stand}
+	if hero.wpos.distance_to(stand) > 6.0:
+		hero.walk_to(stand)
+		goto_mark = stand
+
+
+func _tick_build_order() -> void:
+	if build_order == null:
+		return
+	var o: Dictionary = build_order
+	if hero.dead or hero.riding != null:
+		build_order = null
+	elif hero.wpos.distance_to(o.stand) < 8.0 or (hero.goto_path.is_empty() and hero.wpos.distance_to(o.c) < 40.0):
+		build_order = null
+		hero.goto_path.clear()
+		var r := _barricade_rect(o.c, o.v)
+		if _can_place(r):
+			scrap -= BARRICADE_COST
+			_add_barricade(o.c, o.v, BARRICADE_HP)
+			sfx("hit", o.c, -6.0, 0.7)
+		else:
+			show_msg("Can't build there.")
+	elif hero.goto_path.is_empty():
+		build_order = null  # the player walked off: drop the order
+
+
 func _try_place(m: Vector2) -> void:
 	var c := _place_center(m)
 	var r := _barricade_rect(c, place_vertical)
 	if not _can_place(r):
 		return
 	scrap -= BARRICADE_COST
-	var i: int = barricade_tex["v" if place_vertical else "h"]
+	_add_barricade(c, place_vertical, BARRICADE_HP)
+
+
+func _add_barricade(c: Vector2, vertical: bool, hp: float) -> void:
+	var r := _barricade_rect(c, vertical)
+	var i: int = barricade_tex["v" if vertical else "h"]
 	var props: Array = JSON.parse_string(FileAccess.get_file_as_string("res://assets/props/props.json"))
 	var p: Dictionary = props[i]
 	var s := _prop_sprite("res://assets/props/p%d.png" % i, Vector2(p.ax, p.ay), c)
@@ -1068,7 +2080,7 @@ func _try_place(m: Vector2) -> void:
 	world_node.add_child(s)
 	var sh := _prop_sprite("res://assets/props/p%d_sh.png" % i, Vector2(p.ax, p.ay), c)
 	shadow_node.add_child(sh)
-	var b := {"rect": r, "hp": BARRICADE_HP, "spr": s, "sh": sh}
+	var b := {"rect": r, "hp": hp, "spr": s, "sh": sh, "c": c, "v": vertical}
 	barricades.append(b)
 	for cc in _cells_of(r):
 		astar.set_point_weight_scale(cc, 30.0)
@@ -1101,12 +2113,12 @@ func damage_barricade(b: Dictionary, d: float) -> void:
 # ---------- demo (self-play for testing) ----------
 
 func demo_input() -> Dictionary:
-	if not demo_built and hero.wpos.distance_to(Vector2(165, 400)) < 8.0:
+	if not demo_built and hero.wpos.distance_to(Vector2(165, 400) + BASE_OFS) < 8.0:
 		demo_built = true
 		place_vertical = false
-		_try_place(Vector2(130, 360))
-		_try_place(Vector2(170, 360))
-	var target := Vector2(165, 400)
+		_try_place(Vector2(130, 360) + BASE_OFS)
+		_try_place(Vector2(170, 360) + BASE_OFS)
+	var target := Vector2(165, 400) + BASE_OFS
 	if Engine.get_process_frames() % 300 == 0:
 		print("demo t=%d night=%s hp=%d core=%d scrap=%d barricades=%d alive=%d kills=%d" % [time, is_night, hero.hp, core_hp, scrap, barricades.size(), _alive_count(), kills])
 	var mv := Vector2.ZERO
@@ -1228,6 +2240,9 @@ func _draw_fx() -> void:
 				fx_node.draw_line(iso(f.a) + Vector2(0, -13), iso(f.b) + Vector2(0, -9), Color(1, 0.9, 0.55, 1.0 - k), 1.0)
 			"boom":
 				_draw_iso_circle(f.pos, f.r * (0.4 + k), Color(0.65, 0.8, 0.25, 0.55 * (1.0 - k)), true)
+			"noise":
+				_draw_iso_circle(f.pos, f.r * (0.3 + 0.7 * k), Color(f.c.r, f.c.g, f.c.b, 0.12 * (1.0 - k)), true)
+				_draw_iso_circle(f.pos, f.r * (0.3 + 0.7 * k), Color(f.c.r, f.c.g, f.c.b, 0.95 * (1.0 - k)), false)
 			"ring":
 				_draw_iso_circle(f.pos, 20.0 + 150.0 * k, Color(1, 0.3, 0.25, 0.7 * (1.0 - k)), false)
 			"slash":
@@ -1240,10 +2255,14 @@ func _draw_fx() -> void:
 
 	if not is_night:
 		for l in loot:
-			if not l.searched:
+			if not l.searched and fog_seen(l.pos):  # spots out in unexplored fog stay hidden
 				var p := iso(l.pos) + Vector2(0, -10 + 2.0 * sin(time * 3.0))
 				fx_node.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -3), p + Vector2(3, 0), p + Vector2(0, 3), p + Vector2(-3, 0)]), Color(1, 0.8, 0.25))
 	var spot = loot_near(hero.wpos)
+	if spot == null and hero.riding == null and not game_over and bike_near(hero.wpos) != null:
+		fx_node.draw_string(font, iso(hero.wpos) + Vector2(-40, -30), ("A" if pad_active else "E") + "  Ride bike", HORIZONTAL_ALIGNMENT_CENTER, 80, 8, C_AMBER)
+	elif hero.riding != null and not game_over and time < ride_hint_until:
+		fx_node.draw_string(font, iso(hero.wpos) + Vector2(-40, -34), ("A" if pad_active else "E") + "  Get off", HORIZONTAL_ALIGNMENT_CENTER, 80, 8, C_MUTE)
 	if spot != null and not game_over:
 		var hp := iso(hero.wpos)
 		if hero.search_t > 0.0:
@@ -1261,9 +2280,13 @@ func _draw_fx() -> void:
 
 	if place_mode and not game_over:
 		var r := _barricade_rect(_place_center(cursor_world()), place_vertical)
-		var ok := _can_place(r)
+		var ok := _can_place(r, false)
 		var pts := PackedVector2Array([iso(r.position), iso(Vector2(r.end.x, r.position.y)), iso(r.end), iso(Vector2(r.position.x, r.end.y))])
 		fx_node.draw_colored_polygon(pts, Color(0.3, 1, 0.4, 0.35) if ok else Color(1, 0.3, 0.3, 0.35))
+	if build_order != null:
+		var r2 := _barricade_rect(build_order.c, build_order.v)
+		var q := PackedVector2Array([iso(r2.position), iso(Vector2(r2.end.x, r2.position.y)), iso(r2.end), iso(Vector2(r2.position.x, r2.end.y)), iso(r2.position)])
+		fx_node.draw_polyline(q, Color(1, 0.75, 0.25, 0.6 + 0.3 * sin(time * 8.0)), 1.0)
 
 
 
@@ -1306,7 +2329,14 @@ func _build_hud() -> void:
 	cl.add_child(hud.ctl)
 	hud.ctl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.ctl.draw.connect(_draw_hud)
-	hud.msg = _label(cl, 11, Control.PRESET_TOP_WIDE, HORIZONTAL_ALIGNMENT_CENTER, Vector2(8, 80))
+	hud.msg = _label(cl, 11, Control.PRESET_CENTER_TOP, HORIZONTAL_ALIGNMENT_CENTER, Vector2(0, 80))
+	hud.msg.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	# a panel in the HUD style, so messages read on bright ground by day and in the dark
+	var msb := _sb(Color(C_PANEL, 0.92), C_EDGE)
+	msb.set_content_margin_all(px(5))
+	msb.content_margin_left = px(10)
+	msb.content_margin_right = px(10)
+	hud.msg.add_theme_stylebox_override("normal", msb)
 	hud.over = _label(cl, 12, Control.PRESET_CENTER, HORIZONTAL_ALIGNMENT_CENTER, Vector2.ZERO)
 	hud.over.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	hud.over.grow_vertical = Control.GROW_DIRECTION_BOTH
@@ -1335,7 +2365,7 @@ func _label(parent: Node, size: int, preset: int, align: int, margin: Vector2) -
 
 func _update_hud() -> void:
 	# modals own the screen: no messages or game-over text on top of them
-	hud.msg.visible = msg_t > 0.0 and not show_help and not inv_open and not game_over
+	hud.msg.visible = msg_t > 0.0 and not home and not paused and not show_help and not inv_open and not game_over
 	hud.over.visible = false  # game over is drawn in _draw_game_over
 	hud.msg.modulate.a = clampf(msg_t, 0.0, 1.0)
 	hud.ctl.queue_redraw()
@@ -1446,10 +2476,13 @@ func _draw_peek(vp: Vector2) -> void:
 	# header: crate icon, title, loud tag
 	_icon("crate", r.position + Vector2(10, 8))
 	_t(r.position + Vector2(22, 16), "SUPPLY CACHE", 7, C_AMBER)
-	var tag := Rect2(Vector2(r.end.x - 36, r.position.y + 8), Vector2(26, 10))
-	c.draw_rect(tag, Color(0.35, 0.08, 0.06))
-	c.draw_rect(tag, C_RED, false, 1.0)
-	_t(tag.position + Vector2(0, 8), "LOUD", 6, C_RED, HORIZONTAL_ALIGNMENT_CENTER, tag.size.x)
+	# noise tag: shows how loud the last rummage was, only while it still rings out
+	if hero.search_t > 0.0 and spot.has("last_lvl") and time - spot.last_t < 0.5:
+		var lt: Array = LOOT_TAG[spot.last_lvl]
+		var tag := Rect2(Vector2(r.end.x - 38, r.position.y + 8), Vector2(28, 10))
+		c.draw_rect(tag, Color(lt[1].r * 0.4, lt[1].g * 0.4, lt[1].b * 0.4))
+		c.draw_rect(tag, lt[1], false, 1.0)
+		_t(tag.position + Vector2(0, 8), lt[0], 6, lt[1], HORIZONTAL_ALIGNMENT_CENTER, tag.size.x)
 	# item slots: icon at 2x, count in the corner, name underneath
 	var sx: float = r.position.x + floor((W - (slots.size() * (SW + GAP) - GAP)) / 2.0)
 	var sy := r.position.y + 24.0
@@ -1482,8 +2515,8 @@ func _draw_peek(vp: Vector2) -> void:
 func _draw_hud() -> void:
 	var c: Control = hud.ctl
 	var vp := c.size
-	if pad_test:
-		_draw_pad_test(vp)
+	if home:
+		_draw_home(vp)
 		return
 	if show_help:
 		_draw_controls(vp)
@@ -1543,7 +2576,7 @@ func _draw_hud() -> void:
 
 	# bottom chips
 	if place_mode and not game_over:
-		var s := "BUILD   click: place (%d scrap)   T: rotate   B: exit" % BARRICADE_COST
+		var s := ("BUILD   R-stick: aim   RT: build there (%d scrap)   D-Left: rotate   RB: exit" if pad_active else "BUILD   click: build there (%d scrap)   T: rotate   B: exit") % BARRICADE_COST
 		var w := _tw(s, 8) + 16
 		var r := Rect2((vp.x - w) / 2, vp.y - 26, w, 16)
 		c.draw_style_box(_sb(Color(0.25, 0.18, 0.05, 0.9), C_AMBER), r)
@@ -1558,11 +2591,7 @@ func _draw_hud() -> void:
 		_draw_inventory(vp)
 
 	if paused and not game_over:
-		c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.35))
-		var r := Rect2((vp.x - 220) / 2, vp.y / 2 - 30, 220, 52)
-		c.draw_style_box(_sb(C_PANEL, C_AMBER), r)
-		_t(r.position + Vector2(0, 22), "PAUSED", 14, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, 220)
-		_t(r.position + Vector2(0, 38), ("+ resume    A or − controls    B back" if pad_active else "Esc / P resume    F1 controls"), 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, 220)
+		_draw_pause(vp)
 	if game_over and not show_help:
 		_draw_game_over(vp)
 
@@ -1577,7 +2606,7 @@ func _draw_game_over(vp: Vector2) -> void:
 	c.draw_style_box(_sb(Color(0.07, 0.06, 0.06, 0.97), C_EDGE, 4), r)
 	c.draw_rect(Rect2(r.position + Vector2(1, 1), Vector2(W - 2, 2)), C_RED)
 	var base := over_why.begins_with("The generator")
-	_t(r.position + Vector2(0, 30), "THE BASE HAS FALLEN" if base else "ROOK IS DOWN", 15, C_RED, HORIZONTAL_ALIGNMENT_CENTER, W)
+	_t(r.position + Vector2(0, 30), "THE BASE HAS FALLEN" if base else player_name.to_upper() + " IS DOWN", 15, C_RED, HORIZONTAL_ALIGNMENT_CENTER, W)
 	_t(r.position + Vector2(0, 44), "The generator was destroyed." if base else "The dead got him.", 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
 	# stats
 	var stats := [["%d" % (day - 1), "NIGHTS SURVIVED"], ["%d" % kills, "ZOMBIES DOWN"], ["%d" % searches_done, "SUPPLIES FOUND"]]
@@ -1601,9 +2630,9 @@ func _draw_game_over(vp: Vector2) -> void:
 
 const HELP := [
 	["MOVE & FIGHT", [[["L-Click"], "Walk there (hold to steer)"], [["Click Rook"], "Select, face nearest zombie"], [["W", "A", "S", "D"], "Move"], [["Shift"], "Run"], [["C"], "Crouch: harder to spot"], [["Z"], "Crawl: hardest to spot"], [["R-Click"], "Attack, equipped weapon"], [["F"], "Quick bat swing"], [["R"], "Reload"]]],
-	["SURVIVE", [[["Tab", "I"], "Inventory, switch weapon"], [["1", "2", "3"], "Pistol / shotgun / bat"], [["E"], "Search supplies (hold)"], [["H"], "Use meds"], [["B", "T"], "Build / rotate barricade"], [["Q"], "Flashlight on / off"]]],
+	["SURVIVE", [[["Tab", "I"], "Inventory, switch weapon"], [["1", "2", "3"], "Pistol / shotgun / bat"], [["E"], "Search supplies (hold)"], [["E"], "Get on / off a bike"], [["H"], "Use meds"], [["B", "T"], "Build / rotate barricade"], [["Q"], "Flashlight (zombies see it)"]]],
 	["CAMERA", [[["Mid-drag"], "Pan the map"], [["Swipe"], "Pan (trackpad)"], [["Edge"], "Cursor at edge scrolls"], [["Scroll"], "Zoom"], [["Space"], "Back to Rook"]]],
-	["GAME", [[["Esc", "P"], "Pause"], [["N"], "Skip to night"], [["L"], "Lighting: device / game"], [["F11"], "Fullscreen"], [["F1"], "Show / hide this"]]],
+	["GAME", [[["Esc", "P"], "Pause, save, restart"], [["N"], "Skip to night"], [["F11"], "Fullscreen"], [["F1"], "Show / hide this"]]],
 ]
 
 
@@ -1732,153 +2761,122 @@ func _weapon_icon(id: String, p: Vector2, sc := 2.0) -> void:
 
 
 const HELP_PAD := [
-	["MOVE & FIGHT", [[["L-Stick"], "Move"], [["LT"], "Run"], [["L3"], "Tap crouch, hold crawl"], [["R-Stick"], "Aim; edge scrolls map"], [["RT"], "Attack, equipped weapon"], [["B"], "Quick bat swing"], [["X"], "Reload"]]],
-	["SURVIVE", [[["Y"], "Next weapon"], [["Home", "LB"], "Inventory (D-pad + A to pick)"], [["A"], "Search supplies (hold)"], [["D-Up"], "Flashlight on / off"], [["D-Down"], "Use meds"], [["RB", "RT"], "Build / place barricade"], [["D-Left"], "Rotate barricade"]]],
+	["MOVE & FIGHT", [[["L-Stick"], "Move"], [["LT"], "Run"], [["L3"], "Tap crouch, hold crawl"], [["P1"], "Paddle: set to L3 in 8BitDo app"], [["P2"], "Paddle: set to B (bat swing)"], [["R-Stick"], "Aim; edge scrolls map"], [["RT"], "Attack, equipped weapon"], [["B"], "Quick bat swing"], [["X"], "Reload"]]],
+	["SURVIVE", [[["Y"], "Next weapon"], [["Home", "LB"], "Inventory (D-pad + A to pick)"], [["A"], "Search supplies (hold)"], [["A"], "Get on / off a bike"], [["D-Up"], "Flashlight (zombies see it)"], [["D-Down"], "Use meds"], [["RB", "RT"], "Build: R-stick aims, RT builds there"], [["D-Left"], "Rotate barricade"]]],
 	["CAMERA", [[["R3"], "Crosshair back to Rook"], [["R-Stick"], "Pull back: camera home"], [["Mouse"], "Pan, zoom, edge scroll"]]],
-	["GAME", [[["+"], "Pause / restart"], [["B"], "Back: close menu, resume"], [["−"], "Show / hide this"]]],
+	["GAME", [[["+"], "Pause, save, restart"], [["B"], "Back: close menu, resume"], [["−"], "Show / hide this"]]],
 ]
 
 
-# --- controller tester: a pad diagram where every input lights up as the game receives it ---
-
-const PAD_BTNS := [
-	# [button index, label, position from the pad centre, size]
-	[JOY_BUTTON_Y, "Y", Vector2(96, -42), 13], [JOY_BUTTON_B, "B", Vector2(116, -24), 13],
-	[JOY_BUTTON_A, "A", Vector2(96, -6), 13], [JOY_BUTTON_X, "X", Vector2(76, -24), 13],
-	[JOY_BUTTON_DPAD_UP, "^", Vector2(-56, 22), 11], [JOY_BUTTON_DPAD_DOWN, "v", Vector2(-56, 46), 11],
-	[JOY_BUTTON_DPAD_LEFT, "<", Vector2(-68, 34), 11], [JOY_BUTTON_DPAD_RIGHT, ">", Vector2(-44, 34), 11],
-	[JOY_BUTTON_BACK, "−", Vector2(-24, -38), 11], [JOY_BUTTON_GUIDE, "Home", Vector2(0, -52), 13],
-	[JOY_BUTTON_START, "+", Vector2(24, -38), 11],
-	[JOY_BUTTON_LEFT_SHOULDER, "LB", Vector2(-100, -78), 0], [JOY_BUTTON_RIGHT_SHOULDER, "RB", Vector2(100, -78), 0],
-]
+var set_rows: Array = []  # Settings page: music and sounds row rects, for clicks
 
 
-func _pad_input_seen(e: InputEvent) -> void:
-	if e is InputEventJoypadButton and e.pressed:
-		pad_seen_inputs[e.button_index] = true
-	elif e is InputEventJoypadMotion and absf(e.axis_value) > 0.5:
-		pad_seen_inputs["axis%d" % e.axis] = true
+# controls tab: the one picked, else the controller when one is plugged in, else keyboard & mouse
+func _ctl_tab() -> int:
+	if help_tab >= 0:
+		return help_tab
+	return 1 if not Input.get_connected_joypads().is_empty() else 0
 
 
-func _pad_test_click(m: Vector2) -> void:
-	if OS.get_environment("DS_PADLOG") != "":
-		print("TESTER CLICK at ", m, " close ", pad_test_rects.get("close"), " vib ", pad_test_rects.get("vibrate"))
-	if pad_test_rects.get("close", Rect2()).has_point(m):
-		pad_test = false
-	elif pad_test_rects.get("vibrate", Rect2()).has_point(m):
-		for d in Input.get_connected_joypads():
-			Input.start_joy_vibration(d, 1.0, 1.0, 0.8)
-
-
-func _draw_pad_test(vp: Vector2) -> void:
-	var c: Control = hud.ctl
-	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.7))
-	var W := 400.0
-	var H := 300.0
-	var o := ((vp - Vector2(W, H)) / 2.0).floor()
-	c.draw_style_box(_sb(Color(0.07, 0.08, 0.09, 0.97), C_EDGE, 4), Rect2(o, Vector2(W, H)))
-	c.draw_rect(Rect2(o + Vector2(1, 1), Vector2(W - 2, 2)), C_AMBER)
-	_t(o + Vector2(16, 24), "CONTROLLER TEST", 13, C_TEXT)
+# the plugged-in controller's name as the pad reports it, e.g. "8BitDo Ultimate 2"
+func _pad_name() -> String:
 	var pads := Input.get_connected_joypads()
-	var pname := Input.get_joy_name(pads[0]) if not pads.is_empty() else "No controller connected"
-	_t(o + Vector2(16, 24), pname, 7, C_MUTE if not pads.is_empty() else C_RED, HORIZONTAL_ALIGNMENT_RIGHT, W - 32)
-	_t(o + Vector2(16, 38), "Press every button. Bright green = pressed now. Green outline = it works.", 7, C_MUTE)
-	_t(o + Vector2(16, 48), "Grey = the game never received it (your Mac or connection drops it).", 7, C_MUTE)
-	var dev := pads[0] if not pads.is_empty() else 0
-	var ctr := o + Vector2(W / 2, 176)
-	# pad body
-	var body := PackedVector2Array([ctr + Vector2(-150, -62), ctr + Vector2(150, -62), ctr + Vector2(168, 40), ctr + Vector2(130, 78),
-		ctr + Vector2(80, 50), ctr + Vector2(-80, 50), ctr + Vector2(-130, 78), ctr + Vector2(-168, 40)])
-	c.draw_colored_polygon(body, Color(0.17, 0.15, 0.26))
-	c.draw_polyline(body + PackedVector2Array([body[0]]), Color(1, 1, 1, 0.12), 1.0)
-	# triggers
-	for t in [[JOY_AXIS_TRIGGER_LEFT, "LT", -100.0], [JOY_AXIS_TRIGGER_RIGHT, "RT", 100.0]]:
-		var v := Input.get_joy_axis(dev, t[0])
-		var r := Rect2(ctr + Vector2(t[2] - 22, -104), Vector2(44, 9))
-		c.draw_rect(r, C_TRACK)
-		c.draw_rect(Rect2(r.position, Vector2(44 * clampf(v, 0, 1), 9)), Color(0.35, 0.9, 0.45))
-		var seen: bool = pad_seen_inputs.has("axis%d" % t[0])
-		c.draw_rect(r, Color(0.35, 0.9, 0.45) if seen else Color(1, 1, 1, 0.2), false, 1.0)
-		_t(r.position + Vector2(0, 8), t[1], 7, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, 44)
-	# sticks (dot follows the stick; the ring lights on L3 / R3)
-	for s in [[JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, JOY_BUTTON_LEFT_STICK, Vector2(-100, -18), "L3"], [JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y, JOY_BUTTON_RIGHT_STICK, Vector2(44, 26), "R3"]]:
-		var p: Vector2 = ctr + s[3]
-		var down := Input.is_joy_button_pressed(dev, s[2])
-		var seen: bool = pad_seen_inputs.has(s[2])
-		c.draw_circle(p, 17, Color(0.35, 0.9, 0.45) if down else Color(0.09, 0.09, 0.12))
-		c.draw_arc(p, 17, 0, TAU, 24, Color(0.35, 0.9, 0.45) if seen else Color(1, 1, 1, 0.2), 1.0)
-		var sv := Vector2(Input.get_joy_axis(dev, s[0]), Input.get_joy_axis(dev, s[1]))
-		c.draw_circle(p + sv * 10.0, 4, C_TEXT)
-		_t(p + Vector2(-20, 30), s[4], 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, 40)
-	# buttons
-	for b in PAD_BTNS:
-		var p: Vector2 = ctr + b[2]
-		var down := Input.is_joy_button_pressed(dev, b[0])
-		var seen: bool = pad_seen_inputs.has(b[0])
-		var fill := Color(0.35, 0.9, 0.45) if down else Color(0.09, 0.09, 0.12)
-		var edge := Color(0.35, 0.9, 0.45) if seen else Color(1, 1, 1, 0.25)
-		if b[3] == 0:  # bumper
-			var r := Rect2(p - Vector2(24, 6), Vector2(48, 12))
-			c.draw_rect(r, fill)
-			c.draw_rect(r, edge, false, 1.0)
-			_t(r.position + Vector2(0, 9), b[1], 7, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, 48)
-		else:
-			var rad: float = b[3] * 0.62
-			c.draw_circle(p, rad, fill)
-			c.draw_arc(p, rad, 0, TAU, 20, edge, 1.0)
-			_t(p + Vector2(-20, 3), b[1], 6 if b[1].length() > 2 else 7, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, 40)
-	# vibration test + close
-	pad_test_rects.clear()
-	var vr := Rect2(o + Vector2(16, H - 28), Vector2(110, 16))
-	c.draw_style_box(_sb(Color(0.11, 0.12, 0.13), C_EDGE, 3), vr)
-	_t(vr.position + Vector2(0, 11), "Vibrate: LT + RT / click", 7, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, vr.size.x)
-	pad_test_rects["vibrate"] = vr
-	var cr := Rect2(o + Vector2(W - 126, H - 28), Vector2(110, 16))
-	c.draw_style_box(_sb(Color(0.25, 0.18, 0.05, 0.95), C_AMBER, 3), cr)
-	_t(cr.position + Vector2(0, 11), "Close: B / Esc / click", 7, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, cr.size.x)
-	pad_test_rects["close"] = cr
+	if pads.is_empty():
+		return "CONTROLLER"
+	var n := Input.get_joy_name(pads[0]).strip_edges().to_upper()
+	return n.left(24) if n != "" else "CONTROLLER"
 
 
 func _draw_controls(vp: Vector2) -> void:
 	var c: Control = hud.ctl
-	var tab := help_tab if help_tab >= 0 else (1 if pad_active else 0)
+	var tab := _ctl_tab()
 	var help: Array = HELP_PAD if tab == 1 else HELP
 	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.62))
-	# height comes from the content, so rows never run into the footer
 	const ROW := 15.0
 	const HEAD := 13.0
 	const GAP := 9.0
-	var tallest := 0.0  # size for the taller tab so switching tabs doesn't resize the window
+	const TOP := 86.0  # title and tabs, the keyboard / controller switch
+	# three columns: move & fight | survive | camera + game; sized for the wider/taller of both tabs
+	var col_of := func(si: int) -> int: return mini(si, 2)
+	var key_w := [0.0, 0.0, 0.0]
+	var txt_w := [0.0, 0.0, 0.0]
+	var tallest := 0.0
 	for hs in [HELP, HELP_PAD]:
-		var col_h := [0.0, 0.0]
+		var col_h := [0.0, 0.0, 0.0]
 		for si in hs.size():
-			col_h[si / 2] += HEAD + hs[si][1].size() * ROW + (GAP if si % 2 == 0 else 0.0)
-		tallest = maxf(tallest, maxf(col_h[0], col_h[1]))
-	var W := 440.0
-	var H: float = 46.0 + tallest + 34.0
+			var ci: int = col_of.call(si)
+			col_h[ci] += HEAD + hs[si][1].size() * ROW + (GAP if si >= 2 else 0.0)
+			for line in hs[si][1]:
+				var w := 0.0
+				for ki in line[0].size():
+					w += maxf(12.0, _tw(line[0][ki], 7) + 8.0) + 1 + (2 if ki > 0 else 0)
+				if hs == help:
+					key_w[ci] = maxf(key_w[ci], w)
+				txt_w[ci] = maxf(txt_w[ci], _tw(line[1], 8))
+		tallest = maxf(tallest, col_h.max())
+	var cw := [0.0, 0.0, 0.0]
+	for ci in 3:
+		cw[ci] = key_w[ci] + 6 + txt_w[ci]
+	var W := minf(vp.x - 8, maxf(440.0, 36 + cw[0] + cw[1] + cw[2] + 24))
+	var gap := floorf((W - 36 - cw[0] - cw[1] - cw[2]) / 2.0)  # spare width goes between columns
+	var H: float = TOP + tallest + 30.0
 	var o := ((vp - Vector2(W, H)) / 2.0).floor()
 	c.draw_style_box(_sb(Color(0.07, 0.08, 0.09, 0.97), C_EDGE, 4), Rect2(o, Vector2(W, H)))
 	c.draw_rect(Rect2(o + Vector2(1, 1), Vector2(W - 2, 2)), C_AMBER)
-	_t(o + Vector2(18, 26), "CONTROLS", 14, C_TEXT)
-	# tabs
-	help_tabs.clear()
+	_t(o + Vector2(18, 24), "SETTINGS", 14, C_TEXT)
+	# Audio | Controls tabs, top right
+	set_tabs.clear()
 	var tx := o.x + W - 18
 	for i in [1, 0]:
-		var label: String = ["KEYBOARD & MOUSE", "CONTROLLER"][i]
-		var tw := _tw(label, 7) + 16
+		var label: String = ["AUDIO", "CONTROLS"][i]
+		var tw := _tw(label, 8) + 24
 		tx -= tw
-		var r := Rect2(tx, o.y + 13, tw, 16)
+		var r := Rect2(tx, o.y + 12, tw, 18)
+		var on: bool = i == set_tab
+		c.draw_style_box(_sb(Color(0.25, 0.18, 0.05, 0.95) if on else Color(0.11, 0.12, 0.13), C_AMBER if on else C_EDGE, 3), r)
+		_t(r.position + Vector2(0, 13), label, 8, C_AMBER if on else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, tw)
+		set_tabs.append({"i": i, "rect": r})
+		tx -= 4
+	c.draw_rect(Rect2(o + Vector2(18, 36), Vector2(W - 36, 1)), C_EDGE)
+	set_rows.clear()
+	help_tabs.clear()
+	if set_tab == 0:
+		# audio: music and sounds, one row each
+		var aw := minf(W - 36, 320.0)
+		for i in 2:
+			var r := Rect2(Vector2(o.x + (W - aw) / 2.0, o.y + 70 + i * 30).floor(), Vector2(aw, 22))
+			var sel := i == set_sel
+			c.draw_style_box(_sb(Color(0.25, 0.18, 0.05, 0.95) if sel else Color(0.11, 0.12, 0.13), C_AMBER if sel else C_EDGE, 3), r)
+			if i == 0:
+				_draw_level_row(r, "MUSIC", music_level, music_on and music_level > 0, sel)
+			else:
+				_draw_level_row(r, "SOUNDS", sound_level, true, sel)
+			set_rows.append(r)
+		_t(Vector2(o.x, o.y + 140), "Music can be switched off. Sounds only go down, never off.", 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
+		c.draw_rect(Rect2(o + Vector2(18, H - 24), Vector2(W - 36, 1)), C_EDGE)
+		var ax := o.x + 18
+		ax += _key(Vector2(ax, o.y + H - 18), "B" if pad_active else "F1") + 4
+		_t(Vector2(ax, o.y + H - 10), "close.   Up / down: pick.   Left / right: volume.   A / Enter: music on / off.   Tab or LB / RB: switch tab.", 7, C_MUTE)
+		return
+	# controls: keyboard / controller tabs
+	_t(o + Vector2(18, 56), "Showing:", 7, C_MUTE)
+	tx = o.x + 18 + _tw("Showing:", 7) + 8
+	for i in [0, 1]:
+		var label: String = ["KEYBOARD & MOUSE", _pad_name()][i]
+		var tw := _tw(label, 7) + 16
+		var r := Rect2(tx, o.y + 45, tw, 16)
 		var on: bool = i == tab
 		c.draw_style_box(_sb(Color(0.25, 0.18, 0.05, 0.95) if on else Color(0.11, 0.12, 0.13), C_AMBER if on else C_EDGE, 3), r)
 		_t(r.position + Vector2(0, 11), label, 7, C_AMBER if on else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, tw)
 		help_tabs.append({"i": i, "rect": r})
-		tx -= 4
-	c.draw_rect(Rect2(o + Vector2(18, 34), Vector2(W - 36, 1)), C_EDGE)
-	var cy := [o.y + 46, o.y + 46]
+		tx += tw + 4
+	c.draw_rect(Rect2(o + Vector2(18, 79), Vector2(W - 36, 1)), C_EDGE)
+	var cy := [o.y + TOP, o.y + TOP, o.y + TOP]
+	var cx := [o.x + 18, o.x + 18 + cw[0] + gap, o.x + 18 + cw[0] + cw[1] + gap * 2]
 	for si in help.size():
 		var sec: Array = help[si]
-		var col := si / 2
-		var p := Vector2(o.x + 18 + col * 214, cy[col])
+		var col: int = col_of.call(si)
+		var p := Vector2(cx[col], cy[col])
 		cy[col] += HEAD + sec[1].size() * ROW + GAP
 		_t(p + Vector2(0, 7), sec[0], 7, C_AMBER)
 		for ri in sec[1].size():
@@ -1889,25 +2887,18 @@ func _draw_controls(vp: Vector2) -> void:
 				if ki > 0:
 					kx += 2
 				kx += _key(Vector2(kx, ky), line[0][ki]) + 1
-			_t(Vector2(p.x + 92, ky + 8), line[1], 8, C_TEXT)
-	c.draw_rect(Rect2(o + Vector2(18, H - 26), Vector2(W - 36, 1)), C_EDGE)
-	if tab == 1:
-		help_test_rect = Rect2(o + Vector2(W - 18 - 150, H - 46), Vector2(150, 16))
-		var hov := help_test_rect.has_point(c.get_local_mouse_position())
-		c.draw_style_box(_sb(Color(0.25, 0.18, 0.05, 0.95) if hov else Color(0.16, 0.13, 0.06), C_AMBER, 3), help_test_rect)
-		_t(help_test_rect.position + Vector2(0, 11), "TEST CONTROLLER  (A / click / F2)", 7, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, 150)
-	else:
-		help_test_rect = Rect2()
+			_t(Vector2(p.x + key_w[col] + 6, ky + 8), line[1], 8, C_TEXT)
+	c.draw_rect(Rect2(o + Vector2(18, H - 24), Vector2(W - 36, 1)), C_EDGE)
 	var fx := o.x + 18
-	fx += _key(Vector2(fx, o.y + H - 19), "B" if tab == 1 else "F1") + 4
-	_t(Vector2(fx, o.y + H - 11), "close and play. Game paused.   Switch tab: click, Tab, LB / RB or arrows.", 7, C_MUTE)
+	fx += _key(Vector2(fx, o.y + H - 18), "B" if tab == 1 else "F1") + 4
+	_t(Vector2(fx, o.y + H - 10), "close.   Left / right: keyboard or controller.   Tab or LB / RB: switch tab.", 7, C_MUTE)
 
 
 func _setup_input() -> void:
 	var keys := {
 		"up": [KEY_W, KEY_UP], "down": [KEY_S, KEY_DOWN], "left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT],
 		"run": [KEY_SHIFT], "reload": [KEY_R], "interact": [KEY_E], "heal": [KEY_H], "build": [KEY_B],
-		"rotate": [KEY_T], "skip": [KEY_N], "light": [KEY_L], "melee": [KEY_F], "restart": [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_R], "fullscreen": [KEY_F11], "flashlight": [KEY_Q], "pause": [KEY_ESCAPE, KEY_P], "help": [KEY_F1], "inventory": [KEY_TAB, KEY_I], "slot1": [KEY_1], "slot2": [KEY_2], "slot3": [KEY_3],
+		"rotate": [KEY_T], "skip": [KEY_N], "melee": [KEY_F], "restart": [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_R], "fullscreen": [KEY_F11], "flashlight": [KEY_Q], "pause": [KEY_ESCAPE, KEY_P], "help": [KEY_F1], "inventory": [KEY_TAB, KEY_I], "slot1": [KEY_1], "slot2": [KEY_2], "slot3": [KEY_3],
 		"crouch": [KEY_C], "crawl": [KEY_Z],
 	}
 	for a in keys:
@@ -1938,6 +2929,11 @@ func _setup_input() -> void:
 		var jb := InputEventJoypadButton.new()
 		jb.button_index = pad_buttons[a]
 		InputMap.action_add_event(a, jb)
+	# back paddles (8BitDo P1 / P2): one press to crouch, one to crawl, no stick click needed
+	for a in [["crouch", JOY_BUTTON_PADDLE1], ["crawl", JOY_BUTTON_PADDLE2]]:
+		var jb := InputEventJoypadButton.new()
+		jb.button_index = a[1]
+		InputMap.action_add_event(a[0], jb)
 	# menu navigation: D-pad, left stick, arrow keys; confirm with A / Enter / E
 	var nav := {"nav_left": [JOY_BUTTON_DPAD_LEFT, KEY_LEFT, KEY_A, JOY_AXIS_LEFT_X, -1.0], "nav_right": [JOY_BUTTON_DPAD_RIGHT, KEY_RIGHT, KEY_D, JOY_AXIS_LEFT_X, 1.0],
 		"nav_up": [JOY_BUTTON_DPAD_UP, KEY_UP, KEY_W, JOY_AXIS_LEFT_Y, -1.0], "nav_down": [JOY_BUTTON_DPAD_DOWN, KEY_DOWN, KEY_S, JOY_AXIS_LEFT_Y, 1.0]}
@@ -1977,24 +2973,17 @@ func _setup_input() -> void:
 
 
 func _input(e: InputEvent) -> void:
+	if home_edit:
+		_name_input(e)
+		return
+	if home and not intro and home_del == 0 and e.is_pressed() and not e.is_echo() and ((e is InputEventKey and e.keycode in [KEY_DELETE, KEY_BACKSPACE]) or (e is InputEventJoypadButton and e.button_index == JOY_BUTTON_X)):
+		_home_delete_request()
+	elif home and home_del > 0 and e.is_pressed() and ((e is InputEventKey and e.keycode == KEY_ESCAPE) or (e is InputEventJoypadButton and e.button_index == JOY_BUTTON_B)):
+		home_sel = home_del - 1
+		home_del = 0
 	# remember which device was used last, so aim, placement and on-screen hints follow it
-	_pad_input_seen(e)
 	if e is InputEventMouseMotion:
 		mouse_move_ms = Time.get_ticks_msec()
-	if e is InputEventJoypadButton and e.pressed and OS.get_environment("DS_PADLOG") != "":
-		print("PAD BUTTON ", e.button_index, " tester=", pad_test, " help=", show_help)  # diagnostics: which buttons the OS passes through
-	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_F2:
-		pad_test = not pad_test
-		get_viewport().set_input_as_handled()
-		return
-	if pad_test:
-		# the tester eats every input so pressing buttons doesn't play the game underneath
-		if e is InputEventKey and e.pressed and e.physical_keycode == KEY_ESCAPE:
-			pad_test = false
-		elif e is InputEventJoypadButton and e.pressed and e.button_index == JOY_BUTTON_B and pad_b_hold == 0.0:
-			pad_b_hold = 0.001
-		get_viewport().set_input_as_handled()
-		return
 	if e is InputEventJoypadButton or (e is InputEventJoypadMotion and absf(e.axis_value) > 0.4):
 		pad_active = true
 		if not pad_seen:
