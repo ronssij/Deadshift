@@ -1,0 +1,7 @@
+.godot/
+.DS_Store
+tools/_dbg.gd
+tools/_dbg.gd.uid
+assets/photo_*.jpg
+assets/photo_*.jpg.import
+assets/reference/
