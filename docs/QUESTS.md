@@ -6,7 +6,7 @@ The quests built into the game. Rules live in `scripts/quests.gd`; numbers and b
 
 - Each save slot gets all 5 quests in a random order. **First light** always comes first.
 - Only one quest shows at a time, and only its next task. Tasks are done in order.
-- Quests marked `[pool]` get a random task at the quest's level (see [Pool tasks](#pool-tasks)). Places marked "random" are picked from the town when the quest starts, and the HUD arrow points to them.
+- Quests marked `[pool]` get a random task at the quest's level (see [Pool tasks](#pool-tasks)). Places marked "random" are picked from the town when the quest starts, a ring and an icon badge mark them on screen, the badge sits on the screen edge with the distance when they're off screen, and the minimap shows them as an amber diamond.
 - Finishing a quest earns points: **easy 10, medium 25, hard 50**. For now points are only a score.
 - If Rook dies, the current quest starts over at task 1 with the same targets. Finished quests and points are kept.
 - If "get back before dark" or "survive the night" fails while Rook is alive, the game asks: **Load last saved** or **Restart quest**.

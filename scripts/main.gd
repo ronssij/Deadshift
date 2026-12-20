@@ -87,6 +87,7 @@ var _radial: GradientTexture2D
 var time := 0.0
 var day := 1
 var quests := Quests.new()  # this slot's quest chain (scripts/quests.gd); kept in user://quests<slot>.json, survives death
+var minimap_on := true  # M / Share toggles it; kept in the profile
 var quest_fail := false  # a task failed with Rook alive: the player picks load last save or restart quest
 var is_night := false
 var phase_t := 0.0
@@ -639,6 +640,7 @@ func _load_profile() -> void:
 		music_level = clampi(int(cf.get_value("audio", "music", 7)), 0, 10)
 		music_on = bool(cf.get_value("audio", "music_on", true))
 		sound_level = clampi(int(cf.get_value("audio", "sound", 8)), 1, 10)
+		minimap_on = bool(cf.get_value("hud", "minimap", true))
 
 
 # names keep letters, digits, spaces and - ' . only (a stray key like ` doesn't end up as the name)
@@ -1697,6 +1699,12 @@ func _process(delta: float) -> void:
 				_use_meds()
 			elif _equip(["pistol", "shotgun", "bat"][inv_sel]):
 				inv_open = false
+	if Input.is_action_just_pressed("minimap") and not game_over and not show_help and not paused:
+		minimap_on = not minimap_on
+		var cf := ConfigFile.new()
+		cf.load(PROFILE_PATH)
+		cf.set_value("hud", "minimap", minimap_on)
+		cf.save(PROFILE_PATH)
 	if Input.is_action_just_pressed("pause") and not game_over and not quest_fail:
 		if show_help or inv_open:
 			show_help = false
@@ -2206,23 +2214,116 @@ func _draw_quest(vp: Vector2) -> void:
 	if t.type == "reach_unseen" and quests.cur.get("spoiled", false):
 		line = "Spotted. Lose them, then come back."
 	_t(Vector2(x, r.position.y + 27), line, 6, C_TEXT)
-	# arrow at the screen edge (or over the spot) toward the task's place
+	# marker: on screen, a ring on the ground and a badge with the task's icon above it;
+	# off screen, the badge sits on the screen edge with a notch toward the place and the distance under it
 	var target = _quest_target()
-	if target == null or paused or show_help or inv_open:
+	if target == null or paused or show_help or inv_open or quest_fail:
 		return
-	var sp: Vector2 = get_viewport().get_canvas_transform() * iso(target)
-	var inner := Rect2(Vector2(24, 24), vp - Vector2(48, 48))
-	var col := Color(C_AMBER, 0.6 + 0.4 * sin(time * 4.0))
-	if inner.has_point(sp):
-		var tip := sp + Vector2(0, -26 + 3 * sin(time * 4.0))
-		c.draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-6, -9), tip + Vector2(6, -9)]), col)
+	var ct := get_viewport().get_canvas_transform()
+	var sp: Vector2 = ct * iso(target)
+	var pulse := 0.5 + 0.5 * sin(time * 4.0)
+	var icon := _task_icon(t)
+	if Rect2(Vector2(8, 8), vp - Vector2(16, 16)).has_point(sp):
+		# ring on the ground: a fixed ring and one that swells and fades, squashed to lie flat
+		var grow := fmod(time, 1.4) / 1.4
+		c.draw_set_transform(sp, 0.0, Vector2(1, 0.5))
+		c.draw_arc(Vector2.ZERO, 12.0, 0.0, TAU, 32, MARK_INK, 3.0)
+		c.draw_arc(Vector2.ZERO, 12.0, 0.0, TAU, 32, C_AMBER, 1.0)
+		c.draw_arc(Vector2.ZERO, 12.0 + 10.0 * grow, 0.0, TAU, 32, Color(C_AMBER, 0.7 * (1.0 - grow)), 1.0)
+		c.draw_set_transform(Vector2.ZERO)
+		var bc := sp + Vector2(0, -36 - 2 * pulse)
+		c.draw_line(bc + Vector2(0, 12), sp + Vector2(0, -3), Color(C_AMBER, 0.5), 1.0)
+		_marker_badge(bc, icon, Vector2(0, 1))
 		return
 	var ctr := vp / 2.0
-	var dir := (sp - ctr).normalized()
-	var k := minf(absf((inner.size.x / 2.0) / dir.x) if dir.x != 0 else INF, absf((inner.size.y / 2.0) / dir.y) if dir.y != 0 else INF)
-	var tip := ctr + dir * k
-	var side := dir.orthogonal()
-	c.draw_colored_polygon(PackedVector2Array([tip, tip - dir * 12 + side * 7, tip - dir * 12 - side * 7]), col)
+	var d := (sp - ctr).normalized()
+	var inner := Rect2(Vector2(30, 34), vp - Vector2(60, 84))  # clear of the corner hints at the bottom
+	var k := minf(absf((inner.size.x / 2.0) / d.x) if d.x != 0 else INF, absf((inner.size.y / 2.0) / d.y) if d.y != 0 else INF)
+	var bc := ctr + d * k
+	_marker_badge(bc, icon, d)
+	var dist := "%d m" % int(round(hero.wpos.distance_to(target) / M_UNITS))
+	_t(bc + Vector2(-20, 24), dist, 6, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, 40)
+
+const MINI_SPAN := 0.4  # share of the whole map the minimap shows around Rook
+
+var mini_src := Rect2()  # the part of the ground image (iso pixels) the minimap shows this frame
+
+
+func _mini(p: Vector2, r: Rect2) -> Vector2:
+	# world point to a spot on the minimap
+	var q := (iso(p) + Vector2(map_info.ox, map_info.oy) - mini_src.position) / mini_src.size
+	return (r.position + q * r.size).floor()
+
+
+func _draw_minimap(vp: Vector2) -> void:
+	# the town around Rook, top-right under the clock: base, quest place, what the camera shows, Rook
+	var c: Control = hud.ctl
+	var W := 164.0
+	var H := floorf(W * map_info.h / map_info.w)
+	var box := Rect2(vp.x - 8 - W, 76, W, H + 8)
+	c.draw_style_box(_sb(C_PANEL, C_EDGE), box)
+	var r := Rect2(box.position + Vector2(4, 4), Vector2(W - 8, H))
+	var full := Vector2(map_info.w, map_info.h)
+	var size := full * MINI_SPAN
+	var ctr := iso(hero.wpos) + Vector2(map_info.ox, map_info.oy)
+	mini_src = Rect2((ctr - size / 2.0).clamp(Vector2.ZERO, full - size), size)
+	c.draw_texture_rect_region(tex("res://assets/ground.png"), r, mini_src, Color(0.85, 0.82, 0.78))
+	# what the camera shows
+	var inv := get_viewport().get_canvas_transform().affine_inverse()
+	var off := Vector2(map_info.ox, map_info.oy) - mini_src.position
+	var a := (inv * Vector2.ZERO + off) / mini_src.size
+	var b := (inv * vp + off) / mini_src.size
+	var view := Rect2(r.position + a * r.size, (b - a) * r.size).intersection(r)
+	if view.has_area():
+		c.draw_rect(view, Color(1, 1, 1, 0.35), false, 1.0)
+	# the base
+	var bo := Vector2(30, 360) + BASE_OFS
+	var base := PackedVector2Array()
+	for k in [Vector2.ZERO, Vector2(240, 0), Vector2(240, 180), Vector2(0, 180), Vector2.ZERO]:
+		base.append(_mini(bo + k, r).clamp(r.position, r.end))
+	c.draw_polyline(base, C_NIGHT if is_night else C_TEXT, 1.0)
+	# the quest's place (held on the edge when it's outside the area shown)
+	var target = _quest_target()
+	if target != null:
+		var t := _mini(target, r).clamp(r.position + Vector2(4, 4), r.end - Vector2(4, 4))
+		var s := 3.0 + 1.0 * sin(time * 4.0)
+		c.draw_colored_polygon(PackedVector2Array([t + Vector2(0, -s - 1), t + Vector2(s + 1, 0), t + Vector2(0, s + 1), t + Vector2(-s - 1, 0)]), Color(0, 0, 0, 0.8))
+		c.draw_colored_polygon(PackedVector2Array([t + Vector2(0, -s), t + Vector2(s, 0), t + Vector2(0, s), t + Vector2(-s, 0)]), C_AMBER)
+	# Rook
+	var h := _mini(hero.wpos, r)
+	c.draw_circle(h, 2.5, Color(0, 0, 0, 0.85))
+	c.draw_circle(h, 1.6, C_TEXT)
+
+
+const MARK_INK := Color(0.05, 0.04, 0.03, 0.9)
+const M_UNITS := 8.0  # world units per metre, for the distance under the edge marker (Rook is about 2 m tall)
+
+
+func _task_icon(t: Dictionary) -> String:
+	match t.get("type", ""):
+		"search":
+			return "crate"
+		"kill", "kill_with":
+			return "kills"
+		"collect":
+			return t.get("res", "scrap")
+		"home", "survive", "build":
+			return "home"
+	return "flag"
+
+
+func _marker_badge(ctr: Vector2, icon: String, d: Vector2) -> void:
+	# a dark square badge with an amber rim, a notch pointing along d, and the task's icon at 1.5x
+	var c: Control = hud.ctl
+	var n := d.orthogonal()
+	var tip := ctr + d * 15.0
+	c.draw_colored_polygon(PackedVector2Array([tip + d * 2, ctr + d * 8 + n * 7, ctr + d * 8 - n * 7]), MARK_INK)
+	c.draw_colored_polygon(PackedVector2Array([tip, ctr + d * 8 + n * 5, ctr + d * 8 - n * 5]), C_AMBER)
+	var r := Rect2(ctr - Vector2(11, 11), Vector2(22, 22))
+	c.draw_style_box(_sb(Color(0.07, 0.07, 0.07, 0.95), C_AMBER, 4), r)
+	c.draw_set_transform(ctr - Vector2(6, 6), 0.0, Vector2(1.5, 1.5))
+	_icon(icon, Vector2.ZERO)
+	c.draw_set_transform(Vector2.ZERO)
 
 
 func _quest_fail_pick(i: int) -> void:
@@ -2772,6 +2873,13 @@ func _icon(kind: String, p: Vector2) -> void:
 			c.draw_rect(Rect2(p, Vector2(8, 8)), Color(0.55, 0.38, 0.2))
 			c.draw_rect(Rect2(p, Vector2(8, 8)), Color(0.3, 0.2, 0.1), false, 1.0)
 			c.draw_line(p + Vector2(1, 1), p + Vector2(7, 7), Color(0.3, 0.2, 0.1), 1.0)
+		"flag":  # a rag on a pole
+			c.draw_rect(Rect2(p + Vector2(1, 0), Vector2(1, 8)), C_TEXT)
+			c.draw_colored_polygon(PackedVector2Array([p + Vector2(2, 0), p + Vector2(8, 1.5), p + Vector2(2, 4)]), C_AMBER)
+		"home":  # a shack
+			c.draw_colored_polygon(PackedVector2Array([p + Vector2(4, 0), p + Vector2(8, 4), p + Vector2(0, 4)]), C_AMBER)
+			c.draw_rect(Rect2(p + Vector2(1, 4), Vector2(6, 4)), C_TEXT)
+			c.draw_rect(Rect2(p + Vector2(3, 5), Vector2(2, 3)), C_PANEL)
 		"kills":
 			c.draw_circle(p + Vector2(4, 3.5), 3.5, C_TEXT)
 			c.draw_rect(Rect2(p + Vector2(2, 6), Vector2(4, 2)), C_TEXT)
@@ -2922,6 +3030,8 @@ func _draw_hud() -> void:
 	if inv_open:
 		_draw_inventory(vp)
 
+	if not game_over and minimap_on:
+		_draw_minimap(vp)
 	if not game_over:
 		_draw_quest(vp)
 	if quest_fail and not paused and not game_over:
@@ -2968,7 +3078,7 @@ const HELP := [
 	["MOVE & FIGHT", [[["L-Click"], "Walk there (hold to steer)"], [["Click Rook"], "Select, face nearest zombie"], [["W", "A", "S", "D"], "Move"], [["Shift"], "Run"], [["C"], "Crouch: harder to spot"], [["Z"], "Crawl: hardest to spot"], [["R-Click"], "Attack, equipped weapon"], [["F"], "Quick bat swing"], [["R"], "Reload"]]],
 	["SURVIVE", [[["Tab", "I"], "Inventory, switch weapon"], [["1", "2", "3"], "Pistol / shotgun / bat"], [["E"], "Search supplies (hold)"], [["E"], "Get on / off a bike"], [["H"], "Use meds"], [["B", "T"], "Build / rotate barricade"], [["Q"], "Flashlight (zombies see it)"]]],
 	["CAMERA", [[["Mid-drag"], "Pan the map"], [["Swipe"], "Pan (trackpad)"], [["Edge"], "Cursor at edge scrolls"], [["Scroll"], "Zoom"], [["Space"], "Back to Rook"]]],
-	["GAME", [[["Esc", "P"], "Pause, save, restart"], [["N"], "Skip to night"], [["F11"], "Fullscreen"], [["F1"], "Show / hide this"]]],
+	["GAME", [[["Esc", "P"], "Pause, save, restart"], [["N"], "Skip to night"], [["M"], "Show / hide minimap"], [["F11"], "Fullscreen"], [["F1"], "Show / hide this"]]],
 ]
 
 
@@ -3100,7 +3210,7 @@ const HELP_PAD := [
 	["MOVE & FIGHT", [[["L-Stick"], "Move"], [["LT"], "Run"], [["L3"], "Tap crouch, hold crawl"], [["P1"], "Paddle: set to L3 in 8BitDo app"], [["P2"], "Paddle: set to B (bat swing)"], [["R-Stick"], "Aim; edge scrolls map"], [["RT"], "Attack, equipped weapon"], [["B"], "Quick bat swing"], [["X"], "Reload"]]],
 	["SURVIVE", [[["Y"], "Next weapon"], [["Home", "LB"], "Inventory (D-pad + A to pick)"], [["A"], "Search supplies (hold)"], [["A"], "Get on / off a bike"], [["D-Up"], "Flashlight (zombies see it)"], [["D-Down"], "Use meds"], [["RB", "RT"], "Build: R-stick aims, RT builds there"], [["D-Left"], "Rotate barricade"]]],
 	["CAMERA", [[["R3"], "Crosshair back to Rook"], [["R-Stick"], "Pull back: camera home"], [["Mouse"], "Pan, zoom, edge scroll"]]],
-	["GAME", [[["+"], "Pause, save, restart"], [["B"], "Back: close menu, resume"], [["−"], "Show / hide this"]]],
+	["GAME", [[["+"], "Pause, save, restart"], [["B"], "Back: close menu, resume"], [["Share"], "Show / hide minimap"], [["−"], "Show / hide this"]]],
 ]
 
 
@@ -3235,7 +3345,7 @@ func _setup_input() -> void:
 		"up": [KEY_W, KEY_UP], "down": [KEY_S, KEY_DOWN], "left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT],
 		"run": [KEY_SHIFT], "reload": [KEY_R], "interact": [KEY_E], "heal": [KEY_H], "build": [KEY_B],
 		"rotate": [KEY_T], "skip": [KEY_N], "melee": [KEY_F], "restart": [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_R], "fullscreen": [KEY_F11], "flashlight": [KEY_Q], "pause": [KEY_ESCAPE, KEY_P], "help": [KEY_F1], "inventory": [KEY_TAB, KEY_I], "slot1": [KEY_1], "slot2": [KEY_2], "slot3": [KEY_3],
-		"crouch": [KEY_C], "crawl": [KEY_Z],
+		"crouch": [KEY_C], "crawl": [KEY_Z], "minimap": [KEY_M],
 	}
 	for a in keys:
 		if not InputMap.has_action(a):
@@ -3257,7 +3367,7 @@ func _setup_input() -> void:
 		"inventory": JOY_BUTTON_LEFT_SHOULDER, "inventory_home": JOY_BUTTON_GUIDE, "build": JOY_BUTTON_RIGHT_SHOULDER, "build_alt": JOY_BUTTON_DPAD_RIGHT,
 		"back": JOY_BUTTON_B, "stance_pad": JOY_BUTTON_LEFT_STICK,
 		"flashlight": JOY_BUTTON_DPAD_UP, "heal": JOY_BUTTON_DPAD_DOWN, "rotate": JOY_BUTTON_DPAD_LEFT,
-		"pause": JOY_BUTTON_START, "help": JOY_BUTTON_BACK, "restart": JOY_BUTTON_START,
+		"pause": JOY_BUTTON_START, "help": JOY_BUTTON_BACK, "restart": JOY_BUTTON_START, "minimap": JOY_BUTTON_MISC1,
 	}
 	for a in pad_buttons:
 		if not InputMap.has_action(a):
