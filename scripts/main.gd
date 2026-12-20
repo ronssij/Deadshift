@@ -169,9 +169,8 @@ func _ready() -> void:
 	cam.limit_top = -int(map_info.oy)
 	cam.limit_right = int(map_info.w - map_info.ox)
 	cam.limit_bottom = int(map_info.h - map_info.oy)
-	cam.position_smoothing_enabled = true
-	cam.position_smoothing_speed = 8.0
-	cam.position = iso(hero.wpos)
+	cam_smooth = iso(hero.wpos)  # smoothing is done by hand in _update_camera
+	cam.position = cam_smooth
 	add_child(cam)
 
 	_build_hud()
@@ -205,6 +204,8 @@ var ghost_layer: CanvasLayer
 var cam: Camera2D
 var cam_offset := Vector2.ZERO
 var shake := 0.0
+var cam_smooth := Vector2.ZERO  # smoothed camera centre
+var cam_goal := Vector2.ZERO
 var pad_xhair := Vector2.ZERO  # controller crosshair, screen-space offset from Rook (world-iso units)
 var xh_move_ms := -100000  # last time the right stick moved
 var mouse_move_ms := 0  # last time the mouse moved
@@ -261,7 +262,11 @@ func _update_camera(delta: float) -> void:
 	var hi := Vector2(cam.limit_right, cam.limit_bottom) - half
 	target = Vector2(clampf(target.x, minf(lo.x, hi.x), maxf(lo.x, hi.x)), clampf(target.y, minf(lo.y, hi.y), maxf(lo.y, hi.y)))
 	cam_offset = target - iso(hero.wpos)
-	cam.position = target
+	# follow smoothly at full screen resolution: no pixel snapping, which made the map move in
+	# uneven whole-pixel jumps (about 5.6 screen px each) at crouch and crawl speeds
+	cam_goal = target
+	cam_smooth = cam_smooth.lerp(target, 1.0 - exp(-8.0 * delta))
+	cam.position = cam_smooth
 	if pad_active:
 		_update_crosshair(delta, vp)
 	# hit shake: works on every setup, including controllers macOS won't rumble
@@ -289,7 +294,7 @@ func _update_crosshair(delta: float, vp: Vector2) -> void:
 	# keep it on screen; whatever would go past the edge moves the camera instead
 	var margin := 18.0 / z
 	var half := vp / (2.0 * z)
-	var rel := iso(hero.wpos) + pad_xhair - cam.position
+	var rel := iso(hero.wpos) + pad_xhair - cam_goal
 	var inner := rel.clamp(-half + Vector2(margin, margin), half - Vector2(margin, margin))
 	cam_offset += rel - inner
 	pad_xhair -= rel - inner
@@ -1357,7 +1362,8 @@ func load_game(morning := false) -> void:
 		mount(bikes[int(s.bike)])
 	h.wpos = Vector2(s.pos[0], s.pos[1])
 	h.sync()
-	cam.position = iso(h.wpos)
+	cam_smooth = iso(h.wpos)
+	cam.position = cam_smooth
 	if morning:
 		# picking a run back up from the home page always starts at 6:00 on the saved day;
 		# a save made at night goes back to that day's morning and the horde is gone
