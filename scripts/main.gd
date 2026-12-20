@@ -521,9 +521,10 @@ func _build_props() -> void:
 			occluders.append({"rect": Rect2(s.position - Vector2(p.ax, p.ay), img.get_size()), "key": w.x + w.y, "img": img})
 		var sh := _prop_sprite("res://assets/props/p%d_sh.png" % i, Vector2(p.ax, p.ay), w)
 		shadow_node.add_child(sh)
-		if w == Vector2(320, 445):
+		# the town's jersey barriers double as the barricade sprites (lookdev: gp(jersey(),1000,1110), gp(swapXY(jersey()),760,300))
+		if w == Vector2(1000, 1110):
 			barricade_tex["h"] = i
-		elif w == Vector2(330, 150):
+		elif w == Vector2(760, 300):
 			barricade_tex["v"] = i
 		if p.h >= 8 and not gate and p.fp[0] < p.fp[2]:
 			rects.append(Rect2(w.x + p.fp[0], w.y + p.fp[1], p.fp[2] - p.fp[0], p.fp[3] - p.fp[1]))
