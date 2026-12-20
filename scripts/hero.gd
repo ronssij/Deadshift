@@ -41,7 +41,7 @@ func init() -> void:
 	setup_sprite("hero")
 	flash = PointLight2D.new()
 	flash.texture = main.cone_tex()
-	flash.texture_scale = 1.5
+	flash.texture_scale = 1.5 * main.WS
 	flash.offset = Vector2(64, 0) * flash.texture_scale  # the offset isn't scaled with the texture: keep the cone's tip on the light's position
 	flash.color = Color(1, 0.95, 0.82)
 	flash.position = Vector2(0, -4)

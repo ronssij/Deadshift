@@ -11,6 +11,7 @@ uniform vec2 hero_w;         // Rook's world position (top-down)
 uniform float inner = 140.0; // clear within this many world units
 uniform float outer = 250.0; // full fog beyond this
 uniform float t = 0.0;
+uniform float ws = 1.0;      // screen pixels per world unit (map.json "scale")
 uniform vec4 tint : source_color = vec4(1.0);
 uniform vec3 fog_dark : source_color = vec3(0.30, 0.28, 0.25);
 uniform vec3 fog_light : source_color = vec3(0.50, 0.47, 0.41);
@@ -36,7 +37,8 @@ float fbm(vec2 p) {
 void fragment() {
 	// canvas (isometric) position back to top-down world position
 	const float S = 1.41421356;
-	vec2 w = vec2((S * cpos.x + 2.0 * S * cpos.y) * 0.5, (2.0 * S * cpos.y - S * cpos.x) * 0.5);
+	vec2 c = cpos / ws;
+	vec2 w = vec2((S * c.x + 2.0 * S * c.y) * 0.5, (2.0 * S * c.y - S * c.x) * 0.5);
 	float d = distance(w, hero_w);
 	float far = smoothstep(inner, outer, d);
 	float seen = texture(explored, (w - gmin) / gsize).r;

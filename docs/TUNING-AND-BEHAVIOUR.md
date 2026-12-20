@@ -203,6 +203,15 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 | Night horde size | 24 + 14 per day after the first | `main.gd` `_start_night` |
 | Night packs | 3 to 5 from one edge, all spawned in the first half of the night | `main.gd` `_process` |
 
+## Art scale and camera
+
+| Parameter | Value | Code |
+|---|---|---|
+| Town scale | 1.3 screen pixels per world unit for buildings, props and ground (world units, speeds and ranges are unchanged) | `tools/export.js` `WS`, written to `map.json` `scale`, read as `main.gd` `WS` |
+| Character scale | Rook, zombies and the parked bike drawn at 0.75 (Rook about 20 px tall, a house door about 27 px) | `tools/export.js` `CS` |
+| Vehicle size | built to Rook's scale (about 8 units a metre): sedan 0.6, pickup 0.62, sports car 0.58, motorcycle 0.75, ambulance 0.7, bus and fire engine 0.85 of their drawn models | `lookdev/index.html` `scaleP` in each vehicle function |
+| Camera follow | eases toward Rook at rate 8/s at full screen resolution; 2D pixel snapping is off, since snapping to the 640×390 grid made the map jump unevenly at crouch and crawl speeds | `main.gd` `_update_camera`, `cam_smooth`; `project.godot` |
+
 ## Map edge
 
 | Parameter | Value | Code |
@@ -231,6 +240,8 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 | Generator health | 500; the run ends when it reaches 0 | `main.gd` `CORE_MAX`, `damage_core` |
 | Barricade cost | 10 scrap | `main.gd` `BARRICADE_COST` |
 | Barricade health | 150 | `main.gd` `BARRICADE_HP` |
+| Barricade size | 40 × 9 units footprint, about 1 m tall (8 units; a jersey barrier) | `main.gd` `_barricade_rect`, `lookdev/index.html` `jersey` |
+| Gate | 80-unit gateway in the north wall; its two doors stand open on the gateway's edges and block like walls | `main.gd` `GATE_DOORS` |
 
 ## Saving and settings
 

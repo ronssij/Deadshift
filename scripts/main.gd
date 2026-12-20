@@ -4,7 +4,9 @@ extends Node2D
 # Run with `-- --demo` for a self-playing night used to check the build.
 
 const SQ := 1.4142136
+var WS := 1.0  # screen pixels per world unit in the town art (map.json "scale"); world units themselves never change
 const CELL := 8.0
+const GATE_DOORS := [Vector2(111.5, 360), Vector2(188.5, 360)]  # base gate doors, standing open on the gateway's edges (lookdev place(gate()))
 const BASE_OFS := Vector2(810, 480)  # the base sits in the block beside the city-centre crossroads (lookdev BASE_OFS)
 const CORE := Vector2(252, 500) + BASE_OFS
 const CORE_MAX := 500.0
@@ -134,6 +136,7 @@ func _ready() -> void:
 	g.centered = false
 	map_info = JSON.parse_string(FileAccess.get_file_as_string("res://assets/map.json"))
 	town_id = int(map_info.get("town", 1))
+	WS = float(map_info.get("scale", 1.0))
 	GMIN = map_info.gmin
 	GN = int(ceil((map_info.gmax - map_info.gmin) / CELL))
 	g.position = Vector2(-map_info.ox, -map_info.oy)
@@ -372,6 +375,7 @@ func _build_fog() -> void:
 	fog_tex = ImageTexture.create_from_image(fog_img)
 	fog_mat.set_shader_parameter("explored", fog_tex)
 	fog_mat.set_shader_parameter("gmin", float(map_info.gmin))
+	fog_mat.set_shader_parameter("ws", WS)
 	fog_mat.set_shader_parameter("gsize", n * FOG_CELL)
 
 
@@ -420,6 +424,7 @@ func _build_edge_fog() -> void:
 	edge_mat = ShaderMaterial.new()
 	edge_mat.shader = load("res://scripts/edge_fog.gdshader")
 	edge_mat.set_shader_parameter("map_size", float(map_info.map))
+	edge_mat.set_shader_parameter("ws", WS)
 	edge_mat.set_shader_parameter("depth", EDGE_FOG)
 	edge_rect.material = edge_mat
 
@@ -493,10 +498,11 @@ func tex(path: String) -> Texture2D:
 # ---------- projection ----------
 
 func iso(w: Vector2) -> Vector2:
-	return Vector2((w.x - w.y) / SQ, (w.x + w.y) / (2.0 * SQ))
+	return Vector2((w.x - w.y) / SQ, (w.x + w.y) / (2.0 * SQ)) * WS
 
 
 func to_world(s: Vector2) -> Vector2:
+	s /= WS
 	return Vector2((s.x * SQ + s.y * 2.0 * SQ) / 2.0, (s.y * 2.0 * SQ - s.x * SQ) / 2.0)
 
 
@@ -520,7 +526,6 @@ func _build_props() -> void:
 		if p.get("bike", 0) > 0:
 			_add_bike(w, Vector2(0, 1) if p.bike == 2 else Vector2(1, 0))
 			continue
-		var gate := w == Vector2(148, 360) + BASE_OFS or w == Vector2(192, 360) + BASE_OFS
 		var s := _prop_sprite("res://assets/props/p%d.png" % i, Vector2(p.ax, p.ay), w)
 		s.light_mask = 2
 		world_node.add_child(s)
@@ -536,7 +541,7 @@ func _build_props() -> void:
 			barricade_tex["h"] = i
 		elif w == Vector2(760, 300):
 			barricade_tex["v"] = i
-		if p.h >= 8 and not gate and p.fp[0] < p.fp[2]:
+		if p.h >= 8 and p.fp[0] < p.fp[2]:
 			rects.append(Rect2(w.x + p.fp[0], w.y + p.fp[1], p.fp[2] - p.fp[0], p.fp[3] - p.fp[1]))
 			if p.h >= BUILDING_H and area >= BUILDING_AREA:
 				building_rects.append(rects[-1])
@@ -548,7 +553,7 @@ func _build_props() -> void:
 			_add_light(iso(w), 84.0, Color(1, 0.6, 0.3), 1.1, "fire")
 		if p.win != null:
 			for wv in p.win:
-				_add_light(iso(w + Vector2(wv[0], wv[1])) - Vector2(0, wv[2] * 0.866), 20.0, Color(1, 0.75, 0.45), 0.9, "win")
+				_add_light(iso(w + Vector2(wv[0], wv[1])) - Vector2(0, wv[2] * 0.866 * WS), 20.0, Color(1, 0.75, 0.45), 0.9, "win")
 
 
 # ---------- bikes ----------
@@ -1393,8 +1398,8 @@ func _add_occluder(p: Dictionary, w: Vector2) -> void:
 	var y1: float = p.fp[3]
 	if p.h < 14 or x0 >= x1 or minf(x1 - x0, y1 - y0) < 2.2 or (x1 - x0) * (y1 - y0) < 40.0:
 		return
-	if w == Vector2(148, 360) + BASE_OFS or w == Vector2(192, 360) + BASE_OFS:
-		return
+	if w - BASE_OFS in GATE_DOORS:
+		return  # the open gate doors let the flashlight through the gateway
 	var poly := OccluderPolygon2D.new()
 	poly.polygon = PackedVector2Array([iso(w + Vector2(x0, y0)), iso(w + Vector2(x1, y0)), iso(w + Vector2(x1, y1)), iso(w + Vector2(x0, y1))])
 	var o := LightOccluder2D.new()
@@ -1561,7 +1566,7 @@ func cone_tex() -> ImageTexture:
 func _add_light(pos: Vector2, radius: float, col: Color, energy: float, kind: String) -> void:
 	var l := PointLight2D.new()
 	l.texture = _radial_tex()
-	l.texture_scale = radius * 2.0 / 128.0
+	l.texture_scale = radius * WS * 2.0 / 128.0
 	l.color = col
 	l.position = pos
 	l.scale = Vector2(1, 0.5) if kind != "win" else Vector2.ONE
