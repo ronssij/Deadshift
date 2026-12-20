@@ -262,7 +262,7 @@ func _shoot() -> void:
 	main.add_tracer(wpos, end)
 	main.sfx("shot", wpos, -3.0)
 	if hit.has("z"):
-		hit.z.damage(BULLET_DMG * hit.z.t.bullet, dir)
+		hit.z.damage(BULLET_DMG * hit.z.t.bullet, dir, "pistol")
 	main.noise(wpos, 130.0, true)
 
 
@@ -287,7 +287,7 @@ func _shotgun() -> void:
 		var hit: Dictionary = main.raycast_zombie(wpos, dir, 120.0)
 		main.add_tracer(wpos, wpos + dir * (120.0 if hit.is_empty() else float(hit.t)))
 		if hit.has("z"):
-			hit.z.damage(16.0 * hit.z.t.bullet, dir)
+			hit.z.damage(16.0 * hit.z.t.bullet, dir, "shotgun")
 	main.sfx("shotgun", wpos, 0.0)
 	main.noise(wpos, 220.0, true)
 

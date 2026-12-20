@@ -1215,14 +1215,14 @@ function amusementPark(){const parts=[],zones=[[-128,-128,128,128,(x,y)=>vn(x/40
   return {parts,zones};}
 function jail(){const parts=[],zones=[[-128,-128,128,128,(x,y)=>vn(x/14,y/14,780)>.6?GM.dirt(x,y):GM.sand(x,y)],[-60,30,60,100,(x,y)=>GM.conc(x,y)]];
   const P=[facade(150,60,44,'#a8a49a',{s:90,fl:22,wz:[8,15],wp:10,ww:4,bars:true,door:[68,82,18],doorCol:'#2a2a2a',band:true}),...parapet([],150,60,44,'#c9c4b0',90)];
-  parts.push([P,0,-60,lootK('police')]);
+  parts.push([P,0,-60,lootK('jail')]);
   const W=l=>[Bx([-l/2,-2,0],[l/2,2,40],(x,y,z,f)=>{const al=f=='x+'?y:x;if(z>36)return '#8a8f92';return vn(al/10,z/10,781)>.72?'#7a766c':'#9a968c';}),...Array.from({length:Math.floor(l/6)},(_,i)=>Cp([-l/2+3+i*6,0,40],[-l/2+3+i*6,0,46],.3,'#55595c'))];
   for(let x=-100;x<=100;x+=50)parts.push([W(50),x,-126,{}]);
   for(let y=-100;y<=100;y+=50){parts.push([swapXY(W(50)),-126,y,{}]);parts.push([swapXY(W(50)),126,y,{}]);}
   for(const x of [-100,-50,50,100])parts.push([W(50),x,126,{}]);
   parts.push([rubble(782),0,122,{}],[rubble(783),-14,110,{}]);  // the front gate is down: the way in
   for(const [x,y] of [[-116,-116],[116,-116],[-116,116],[116,116]])parts.push([tower(),x,y,{}]);
-  parts.push([bus(),60,70,{}],[cruiser(),-70,80,lootK('police')],[sandbags(5),0,40,{}],[[Cp([0,0,0],[0,0,40],.8,'#55595c'),Cp([0,0,40],[0,8,42],.5,'#55595c')],-40,20,{}]);
+  parts.push([bus(),60,70,{}],[cruiser(),-70,80,lootK('jail')],[sandbags(5),0,40,{}],[[Cp([0,0,0],[0,0,40],.8,'#55595c'),Cp([0,0,40],[0,8,42],.5,'#55595c')],-40,20,{}]);
   return {parts,zones};}
 
 // look-dev gallery cards for every new kind and place

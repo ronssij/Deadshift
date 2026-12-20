@@ -22,6 +22,7 @@ var spd_mult := 1.0
 var voice := 1.0
 var groan_cd := 0.0
 var last_hit := -99.0
+var last_weapon := ""  # what hit it last: pistol, shotgun, bat, blast (quests count kills by weapon)
 var heard_t := 0.0  # seconds left to search a spot (target is then a Vector2)
 var chasing := false  # heard or saw Rook: follows him until he gets LOSE_DIST away
 const LOSE_DIST := 190.0  # day; Rook gets away once this far from a chaser
@@ -228,10 +229,11 @@ func _steer(goal: Vector2) -> Vector2:
 	return v.normalized() if v.length() > 0.5 else Vector2.ZERO
 
 
-func damage(amount: float, dir: Vector2) -> void:
+func damage(amount: float, dir: Vector2, weapon := "") -> void:
 	if state == "dead":
 		return
 	hp -= amount
+	last_weapon = weapon
 	last_hit = main.time
 	main.blood(wpos, 2)
 	if hp <= 0.0:

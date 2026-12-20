@@ -86,6 +86,8 @@ var _radial: GradientTexture2D
 
 var time := 0.0
 var day := 1
+var quests := Quests.new()  # this slot's quest chain (scripts/quests.gd); kept in user://quests<slot>.json, survives death
+var quest_fail := false  # a task failed with Rook alive: the player picks load last save or restart quest
 var is_night := false
 var phase_t := 0.0
 var core_hp := CORE_MAX
@@ -175,6 +177,8 @@ func _ready() -> void:
 	for i in 8:
 		spawn_zombie(_spawn_point_day(), "walker")
 	show_msg("Day 1. Scavenge the town, then get back to the base before dark.")
+	if not demo and not home:
+		_quest_begin()  # before load_game, which puts the quest back to the step the save had
 	if restore and save_info != null:
 		load_game()
 	if "--ghosttest" in OS.get_cmdline_user_args():  # check: hero behind shop, zombie behind car
@@ -614,7 +618,7 @@ func _load_slots() -> void:
 
 func _home_delete_request() -> void:
 	var it: String = _home_items()[clampi(home_sel, 0, _home_items().size() - 1)]
-	if it.begins_with("slot") and slots[int(it.right(1)) - 1] != null:
+	if it.begins_with("slot") and (slots[int(it.right(1)) - 1] != null or FileAccess.file_exists(_quest_path(int(it.right(1))))):
 		home_del = int(it.right(1))
 		home_sel = 1  # "No" first
 const PROFILE_PATH := "user://profile.cfg"
@@ -813,6 +817,7 @@ func _home_tick() -> void:
 		save_info = slots[slot - 1]
 		home = false
 		_stop_music()
+		_quest_begin()
 		if save_info != null:
 			load_game(true)
 		else:
@@ -820,6 +825,7 @@ func _home_tick() -> void:
 	match pick:
 		"del_yes":
 			DirAccess.remove_absolute(_slot_path(home_del))
+			DirAccess.remove_absolute(_quest_path(home_del))  # a deleted slot starts its quests over too
 			slots[home_del - 1] = null
 			home_sel = home_del - 1
 			home_del = 0
@@ -1219,11 +1225,11 @@ func _draw_home(vp: Vector2) -> void:
 	var W := 220.0
 	var y := vp.y * 0.24 + 32
 	if home_del > 0:
-		var d: Dictionary = slots[home_del - 1]
+		var d = slots[home_del - 1]
 		var cr := Rect2((vp.x - W - 40) / 2.0, y, W + 40, 92)
 		c.draw_style_box(_sb(C_PANEL, C_RED), cr)
 		_t(cr.position + Vector2(0, 20), "DELETE SLOT %d?" % home_del, 8, C_RED, HORIZONTAL_ALIGNMENT_CENTER, cr.size.x)
-		_t(cr.position + Vector2(0, 36), "%s, %s." % [str(d.get("name", "")), _saved_when(d)], 7, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, cr.size.x)
+		_t(cr.position + Vector2(0, 36), "%s, %s." % [str(d.get("name", "")), _saved_when(d)] if d != null else "No run saved; its quests start over.", 7, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, cr.size.x)
 		_t(cr.position + Vector2(0, 48), "This run is gone for good.", 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, cr.size.x)
 		for i in 2:
 			var b := Rect2(cr.position + Vector2(20 + i * (cr.size.x - 40) / 2.0 + 4 * i, 60), Vector2((cr.size.x - 48) / 2.0, 22))
@@ -1248,6 +1254,9 @@ func _draw_home(vp: Vector2) -> void:
 			var d = slots[int(it.right(1)) - 1]
 			txt = ("SLOT %s  " % it.right(1)) + ("CONTINUE" if d != null else "NEW GAME")
 			sub = "%s  Day %d" % [str(d.get("name", "")), int(d.day)] if d != null else "empty"
+			var pts := _slot_points(int(it.right(1)))
+			if pts > 0:
+				sub += "  %d pts" % pts
 		elif it == "name":
 			txt = "NAME  " + ("" if home_edit else player_name)
 			if home_edit and not home_kb:
@@ -1269,7 +1278,8 @@ func _notification(what: int) -> void:
 
 
 func save_game() -> void:
-	if demo or home or game_over or hero == null:
+	# never while a task has failed: the last save is the way back out of that failure
+	if demo or home or game_over or hero == null or quest_fail:
 		return
 	var h = hero
 	var d := {
@@ -1278,6 +1288,7 @@ func save_game() -> void:
 		"hero": {"pos": [h.wpos.x, h.wpos.y], "hp": h.hp, "ammo": h.ammo, "reserve": h.reserve, "mag": h.mag, "stash": h.stash,
 			"gun": h.gun, "shotgun": h.has_shotgun, "weapon": h.weapon, "light": h.light_on, "stance": h.stance, "facing": h.facing,
 			"bike": bikes.find(h.riding)},
+		"quest": {"id": quests.cur.get("id", ""), "step": quests.cur.get("step", 0), "prog": quests.cur.get("prog", 0)},
 		"town": town_id, "loot": loot.map(func(l): return [l.searched, l.get("items")]),
 		"barricades": barricades.map(func(b): return [b.c.x, b.c.y, b.v, b.hp]),
 		"bikes": bikes.map(func(b): return [b.pos.x, b.pos.y, b.facing]),
@@ -1288,6 +1299,7 @@ func save_game() -> void:
 	f.close()
 	save_info = d
 	slots[slot - 1] = d
+	_quest_save()
 
 
 func load_game(morning := false) -> void:
@@ -1356,6 +1368,13 @@ func load_game(morning := false) -> void:
 		phase_t = 0.0
 		spawn_left = 0
 	show_msg("Welcome back, %s. %s %d." % [player_name, "Night" if is_night else "Day", day])
+	# the quest goes back to where it stood in this save (older saves have no quest data: leave it)
+	# (only when it's the same quest: a save from before the last quest finished leaves the new one alone)
+	if d.has("quest") and not quests.cur.is_empty() and str(d.quest.get("id", "")) == quests.cur.id:
+		quests.cur.step = clampi(int(d.quest.step), 0, quests.cur.tasks.size() - 1)
+		quests.cur.prog = int(d.quest.prog)
+		quests.cur.spoiled = false
+	quest_fail = false
 
 
 func _add_occluder(p: Dictionary, w: Vector2) -> void:
@@ -1585,7 +1604,7 @@ func _update_lights() -> void:
 
 func _process(delta: float) -> void:
 	# mouse crosshair only while the mouse is in use (always on menus so they can be clicked)
-	var menu := home or show_help or inv_open or paused or game_over
+	var menu := home or show_help or inv_open or paused or game_over or quest_fail
 	var want := Input.MOUSE_MODE_VISIBLE if menu or (not pad_active and Time.get_ticks_msec() - mouse_move_ms < AIM_SHOW_MS) else Input.MOUSE_MODE_HIDDEN
 	if Input.mouse_mode != want:
 		Input.mouse_mode = want
@@ -1660,7 +1679,7 @@ func _process(delta: float) -> void:
 						elif _music_bar_rect(set_rows[i]).grow(2).has_point(m):
 							var bar := _music_bar_rect(set_rows[i])
 							_set_sound(int(ceil((m.x - bar.position.x) / bar.size.x * 10.0)))
-	if (Input.is_action_just_pressed("inventory") or Input.is_action_just_pressed("inventory_home")) and not game_over and not show_help and not paused:
+	if (Input.is_action_just_pressed("inventory") or Input.is_action_just_pressed("inventory_home")) and not game_over and not show_help and not paused and not quest_fail:
 		inv_open = not inv_open
 		inv_sel = ["pistol", "shotgun", "bat"].find(hero.weapon)
 	elif inv_open:
@@ -1678,7 +1697,7 @@ func _process(delta: float) -> void:
 				_use_meds()
 			elif _equip(["pistol", "shotgun", "bat"][inv_sel]):
 				inv_open = false
-	if Input.is_action_just_pressed("pause") and not game_over:
+	if Input.is_action_just_pressed("pause") and not game_over and not quest_fail:
 		if show_help or inv_open:
 			show_help = false
 			inv_open = false
@@ -1703,7 +1722,9 @@ func _process(delta: float) -> void:
 					inv_open = false
 	if paused and not show_help:
 		_pause_tick()
-	if paused or show_help or inv_open:
+	if quest_fail and not paused and not show_help:
+		_quest_fail_tick()
+	if paused or show_help or inv_open or quest_fail:
 		# the world is frozen: no camera, crosshair or other game controls until it's closed
 		_update_hud()
 		fx_node.queue_redraw()
@@ -1775,6 +1796,8 @@ func _process(delta: float) -> void:
 		melee_block = false
 	hero.tick(delta)
 	hugging = not hero.dead and _hugging_building()
+	_quest_event("tick", {"pos": hero.wpos, "riding": hero.riding != null, "scrap": scrap, "meds": meds,
+		"chased": zombies.any(func(z): return not z.dead and z.chasing)})
 	for z in zombies.duplicate():
 		z.tick(delta)
 	_separate()
@@ -1823,6 +1846,7 @@ func _start_night() -> void:
 	spawn_left = spawn_total
 	spawn_cd = 2.0
 	show_msg("Night %d. They're coming. Hold the base." % day)
+	_quest_event("dusk", {"in_base": in_base(hero.wpos), "core_frac": core_hp / CORE_MAX})
 
 
 func _start_day() -> void:
@@ -1833,6 +1857,7 @@ func _start_day() -> void:
 		l.searched = false
 		l.erase("items")
 	show_msg("Dawn. You survived night %d. The town has been restocked." % (day - 1))
+	_quest_event("dawn", {"core_frac": core_hp / CORE_MAX})
 	save_game()
 
 
@@ -1894,6 +1919,7 @@ func remove_zombie(z) -> void:
 
 func on_zombie_died(z) -> void:
 	kills += 1
+	_quest_event("kill", {"zombie": z.kind, "weapon": z.last_weapon})
 	blood(z.wpos, 6)
 	if z.kind == "bloater":
 		explode(z.wpos, 30.0, 30.0)
@@ -1908,7 +1934,7 @@ func explode(p: Vector2, r: float, dmg: float) -> void:
 		hero.hurt(dmg)
 	for z in zombies:
 		if not z.dead and z.wpos.distance_to(p) < r:
-			z.damage(dmg, (z.wpos - p).normalized())
+			z.damage(dmg, (z.wpos - p).normalized(), "blast")
 	for b in barricades.duplicate():
 		if b.rect.grow(r * 0.5).has_point(p):
 			damage_barricade(b, dmg)
@@ -1971,7 +1997,7 @@ func melee(o: Vector2, d: Vector2, r: float, dmg: float) -> void:
 			continue
 		var rel: Vector2 = z.wpos - o
 		if rel.length() < r + z.radius and rel.normalized().dot(d) > 0.45:
-			z.damage(dmg, rel.normalized())
+			z.damage(dmg, rel.normalized(), "bat")
 			hit = true
 	if hit:
 		sfx("hit", o)
@@ -2003,8 +2029,214 @@ func end_game(why: String) -> void:
 	over_why = why
 	over_ms = Time.get_ticks_msec()
 	DirAccess.remove_absolute(_slot_path(slot))  # death is final: "Try again" starts a fresh run in this slot
+	quests.restart_quest()  # ...but finished quests stay finished; only the current one starts over
+	_quest_save()
 	slots[slot - 1] = null
 	save_info = null
+
+
+# ---------- quests ----------
+
+func _quest_path(i: int) -> String:
+	return "user://quests%d.json" % i
+
+
+func in_base(p: Vector2) -> bool:
+	return Rect2(Vector2(30, 360) + BASE_OFS, Vector2(240, 180)).has_point(p)
+
+
+func _quest_world() -> Dictionary:
+	var places := {}
+	for l in loot:
+		var k: String = l.get("kind", "")
+		if not places.has(k):
+			places[k] = []
+		places[k].append(l.pos)
+	return {"places": places}
+
+
+func _quest_save() -> void:
+	if demo:
+		return
+	var f := FileAccess.open(_quest_path(slot), FileAccess.WRITE)
+	f.store_string(JSON.stringify(quests.to_dict()))
+	f.close()
+
+
+func _quest_load() -> void:
+	var d = JSON.parse_string(FileAccess.get_file_as_string(_quest_path(slot))) if FileAccess.file_exists(_quest_path(slot)) else null
+	quests = Quests.from_dict(d if d is Dictionary else {})
+
+
+func _quest_next(lead := "") -> void:
+	# roll the next quest; seeded from the deal so the same slot rolls the same quest again
+	var rng := RandomNumberGenerator.new()
+	rng.seed = quests.seed_val + quests.done * 7919
+	quests.start_next(_quest_world(), rng)
+	if not quests.cur.is_empty():
+		show_msg(lead + "New quest: %s. %s." % [quests.cur.name, quests.task().text])
+	elif lead != "":
+		show_msg(lead + "Every quest is done.")
+
+
+func _quest_begin() -> void:
+	_quest_load()
+	if quests.order.is_empty():
+		var rng := RandomNumberGenerator.new()
+		rng.seed = randi()
+		quests.deal(rng)
+		_quest_next()
+	elif quests.cur.is_empty() and not quests.all_done():
+		_quest_next()
+	_quest_save()
+
+
+func _quest_event(kind: String, d: Dictionary) -> void:
+	if demo or game_over or quests.cur.is_empty():
+		return
+	var qname: String = quests.cur.name
+	var level: String = quests.cur.level
+	match quests.event(kind, d):
+		"task":
+			show_msg("Task done. Next: %s." % quests.task().text)
+			_quest_save()
+		"quest":
+			_quest_next("Quest done: %s  +%d points.  " % [qname, Quests.POINTS[level]])
+			_quest_save()
+		"fail":
+			quest_fail = true
+
+
+func _slot_points(i: int) -> int:
+	var d = JSON.parse_string(FileAccess.get_file_as_string(_quest_path(i))) if FileAccess.file_exists(_quest_path(i)) else null
+	return int(d.get("points", 0)) if d is Dictionary else 0
+
+
+var quest_fail_sel := 0
+var quest_fail_rows: Array = []
+
+
+func _quest_fail_tick() -> void:
+	if Input.is_action_just_pressed("nav_left") or Input.is_action_just_pressed("nav_right") or Input.is_action_just_pressed("nav_up") or Input.is_action_just_pressed("nav_down"):
+		quest_fail_sel = 1 - quest_fail_sel
+	if save_info == null:
+		quest_fail_sel = 1  # no save to go back to: only "Restart quest"
+	var m: Vector2 = hud.ctl.get_local_mouse_position()
+	for r in quest_fail_rows:
+		if r[0].has_point(m) and Time.get_ticks_msec() - mouse_move_ms < 100 and (r[1] == 1 or save_info != null):
+			quest_fail_sel = r[1]
+	if Input.is_action_just_pressed("nav_ok"):
+		_quest_fail_pick(quest_fail_sel)
+	elif Input.is_action_just_pressed("goto"):
+		for r in quest_fail_rows:
+			if r[0].has_point(m) and (r[1] == 1 or save_info != null):
+				_quest_fail_pick(r[1])
+
+
+func _draw_quest_fail(vp: Vector2) -> void:
+	var c: Control = hud.ctl
+	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.45))
+	var W := 280.0
+	var r := Rect2(((vp - Vector2(W, 96)) / 2.0).floor(), Vector2(W, 96))
+	c.draw_style_box(_sb(C_PANEL, C_RED), r)
+	var t := quests.task()
+	_t(r.position + Vector2(0, 20), "TASK FAILED", 10, C_RED, HORIZONTAL_ALIGNMENT_CENTER, W)
+	_t(r.position + Vector2(0, 36), str(t.get("text", "")) + ".", 7, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, W)
+	_t(r.position + Vector2(0, 48), "Go back to your last save, or start %s over." % str(quests.cur.get("name", "the quest")), 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
+	quest_fail_rows.clear()
+	for i in 2:
+		var off := i == 0 and save_info == null
+		var b := Rect2(r.position + Vector2(20 + i * (W - 40) / 2.0 + 4 * i, 62), Vector2((W - 48) / 2.0, 22))
+		var sel := i == quest_fail_sel
+		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if sel else C_PANEL, C_AMBER if sel else C_EDGE, 3), b)
+		_t(b.position + Vector2(0, 15), ["LOAD LAST SAVED", "RESTART QUEST"][i], 8, C_MUTE if off else (C_TEXT if sel else C_MUTE), HORIZONTAL_ALIGNMENT_CENTER, b.size.x)
+		quest_fail_rows.append([b, i])
+
+
+func _quest_target() -> Variant:
+	# where the current task points: a marked place, or the base for "home" and "survive"
+	var t := quests.task()
+	if t.is_empty():
+		return null
+	if t.has("pos") and t.pos != Vector2.ZERO:
+		return t.pos
+	if t.type == "search":
+		# the nearest spot of that kind still to search (or the nearest of the kind, if all are done till dawn)
+		var best = null
+		var best_any = null
+		for l in loot:
+			if not l.get("kind", "") in t.kinds:
+				continue
+			if best_any == null or hero.wpos.distance_to(l.pos) < hero.wpos.distance_to(best_any):
+				best_any = l.pos
+			if not l.searched and (best == null or hero.wpos.distance_to(l.pos) < hero.wpos.distance_to(best)):
+				best = l.pos
+		return best if best != null else best_any
+	if t.type in ["home", "survive", "build"]:
+		return Vector2(165, 440) + BASE_OFS
+	return null
+
+
+func _draw_quest(vp: Vector2) -> void:
+	if demo or quests.order.is_empty():
+		return
+	var c: Control = hud.ctl
+	var r := Rect2(8, 76, 184, 36)
+	c.draw_style_box(_sb(C_PANEL, C_EDGE), r)
+	var x := r.position.x + 8
+	_t(Vector2(x, r.position.y + 13), "%d pts" % quests.points, 7, C_AMBER, HORIZONTAL_ALIGNMENT_RIGHT, 168)
+	if quests.cur.is_empty():
+		_t(Vector2(x, r.position.y + 13), "QUESTS DONE", 7, C_AMBER)
+		_t(Vector2(x, r.position.y + 27), "Every quest in this town is finished.", 6, C_MUTE)
+		return
+	var t := quests.task()
+	_t(Vector2(x, r.position.y + 13), "%s  %d/%d" % [str(quests.cur.name).to_upper(), int(quests.cur.step) + 1, quests.cur.tasks.size()], 7, C_AMBER)
+	var line: String = t.text
+	if int(t.get("n", 1)) > 1 and t.type in ["search", "kill", "kill_with", "build"]:
+		line += "  %d/%d" % [int(quests.cur.prog), int(t.n)]
+	elif t.type == "collect":
+		line += "  %d/%d" % [mini(scrap if t.res == "scrap" else meds, int(t.n)), int(t.n)]
+	var z: String = t.get("zombie", "")
+	if z == "riot" and day < 2:
+		line += " (riot zombies come out from night 2)"
+	elif z in ["runner", "bloater", "riot"] and not is_night:
+		line += " (they come out at night)"
+	if t.type == "search" and not loot.any(func(l): return l.get("kind", "") in t.kinds and not l.searched):
+		line += " (restocks at dawn)"
+	if t.type == "reach_unseen" and quests.cur.get("spoiled", false):
+		line = "Spotted. Lose them, then come back."
+	_t(Vector2(x, r.position.y + 27), line, 6, C_TEXT)
+	# arrow at the screen edge (or over the spot) toward the task's place
+	var target = _quest_target()
+	if target == null or paused or show_help or inv_open:
+		return
+	var sp: Vector2 = get_viewport().get_canvas_transform() * iso(target)
+	var inner := Rect2(Vector2(24, 24), vp - Vector2(48, 48))
+	var col := Color(C_AMBER, 0.6 + 0.4 * sin(time * 4.0))
+	if inner.has_point(sp):
+		var tip := sp + Vector2(0, -26 + 3 * sin(time * 4.0))
+		c.draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-6, -9), tip + Vector2(6, -9)]), col)
+		return
+	var ctr := vp / 2.0
+	var dir := (sp - ctr).normalized()
+	var k := minf(absf((inner.size.x / 2.0) / dir.x) if dir.x != 0 else INF, absf((inner.size.y / 2.0) / dir.y) if dir.y != 0 else INF)
+	var tip := ctr + dir * k
+	var side := dir.orthogonal()
+	c.draw_colored_polygon(PackedVector2Array([tip, tip - dir * 12 + side * 7, tip - dir * 12 - side * 7]), col)
+
+
+func _quest_fail_pick(i: int) -> void:
+	# 0: load last save (the quest goes back to where that save had it); 1: restart the quest, the run carries on
+	if i == 0 and save_info != null:
+		Engine.set_meta("ds_skip_home", true)
+		Engine.set_meta("ds_load_save", true)
+		get_tree().reload_current_scene()
+		return
+	quests.restart_quest()
+	_quest_save()
+	quest_fail = false
+	if not quests.cur.is_empty():
+		show_msg("%s starts over. %s." % [quests.cur.name, quests.task().text])
 
 
 func show_msg(s: String) -> void:
@@ -2027,8 +2259,8 @@ func loot_items(l: Dictionary) -> Dictionary:
 	# contents are rolled the first time anyone looks, so peeking shows exactly what searching gives
 	if not l.has("items"):
 		var k: String = l.get("kind", "")
-		# themed places: police and gun shops hold more rounds, pharmacies and fire stations more meds, gas stations, garages and hardware more scrap
-		var am := 2 if k in ["police", "gun"] else 1
+		# themed places: police stations, the jail and gun shops hold more rounds, pharmacies and fire stations more meds, gas stations, garages and hardware more scrap
+		var am := 2 if k in ["police", "jail", "gun"] else 1
 		var sc := 2 if k in ["gas", "garage", "hardware"] else 1
 		var md := 0.8 if k in ["pharmacy", "fire"] else 0.3
 		var it := {"ammo": randi_range(6, 18) * am, "scrap": randi_range(5, 15) * sc, "meds": 1 if randf() < md else 0, "shells": 0, "shotgun": false}
@@ -2059,6 +2291,7 @@ func collect(l: Dictionary) -> void:
 		hero.add_reserve("shotgun", it.shells)
 		txt += "  +%d shells" % it.shells
 	searches_done += 1
+	_quest_event("search", {"kind": l.get("kind", "")})
 	fx.append({"type": "text", "pos": l.pos, "text": txt, "t": 0.0, "life": 2.0})
 	_loot_noise(l, 15.0 + 40.0 * loot_loudness(it))
 
@@ -2147,6 +2380,7 @@ func _tick_build_order() -> void:
 		if _can_place(r):
 			scrap -= BARRICADE_COST
 			_add_barricade(o.c, o.v, BARRICADE_HP)
+			_quest_event("build", {})
 			sfx("hit", o.c, -6.0, 0.7)
 		else:
 			show_msg("Can't build there.")
@@ -2161,6 +2395,7 @@ func _try_place(m: Vector2) -> void:
 		return
 	scrap -= BARRICADE_COST
 	_add_barricade(c, place_vertical, BARRICADE_HP)
+	_quest_event("build", {})
 
 
 func _add_barricade(c: Vector2, vertical: bool, hp: float) -> void:
@@ -2687,6 +2922,10 @@ func _draw_hud() -> void:
 	if inv_open:
 		_draw_inventory(vp)
 
+	if not game_over:
+		_draw_quest(vp)
+	if quest_fail and not paused and not game_over:
+		_draw_quest_fail(vp)
 	if paused and not game_over:
 		_draw_pause(vp)
 	if game_over and not show_help:

@@ -242,3 +242,27 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 | Sounds | 1 to 10, never off; default 8 | `main.gd` `sound_level` |
 | Music level under play | −15 dB (−6 dB on the home page) | `main.gd` `MUSIC_GAME_DB`, `MUSIC_HOME_DB` |
 | Profile (name, audio) | `user://profile.cfg` | `main.gd` `PROFILE_PATH` |
+
+## Quests
+
+Rules in `scripts/quests.gd`; wiring and HUD in `main.gd` (`_quest_*`, `_draw_quest`). Quests still to build: `docs/QUESTS-BACKLOG.md`.
+
+| What | Value | Where |
+|---|---|---|
+| Quests per slot | 5, dealt in random order; First light always first | `Quests.QUESTS`, `deal` |
+| Tasks per quest | easy 5, medium 6, hard 7 (written tasks plus random pool tasks) | `QUESTS`, `POOL` |
+| Points | easy 10, medium 25, hard 50 (a score only for now) | `Quests.POINTS` |
+| Reach radius | 40 world units from the marked supply spot | `Quests.REACH` |
+| Pool ranges | search 1–3 (never more than the town has), kill walkers or crawlers 3–8, runners 2–4, bloaters 1–2 (night-only types ask for fewer), kill with a weapon 3–6, carry scrap 6–12 or 2 meds, build 2–4 | `POOL`, `roll_task` |
+| Survive with generator | fails if the generator ends the night below half, or below half of what it had at dusk if that was already under half | `event("dusk"/"dawn")` |
+
+- Only the next task of the current quest shows and counts; doing a later task early does nothing.
+- "Reach unseen" is spoiled while any zombie chases Rook; he must leave the spot, lose them and come back.
+- Kills count by the weapon that dealt the last hit: pistol, shotgun, bat or blast.
+- Riot zombies only appear from night 2, and runners, bloaters and riot zombies only at night; the task line says so.
+- Only barricades Rook builds count for build tasks, not ones rebuilt from a save.
+- A search task whose places are all searched says "restocks at dawn".
+- Quest progress lives in `user://quests<slot>.json` and survives death. Death restarts the current quest at task 1 with the same targets; finished quests and points stay.
+- A run save also records which quest it was on, and its task and progress, so loading it puts the quest back there (only if that quest is still the current one). Nothing is saved while a failed task waits for an answer, and pause and inventory are closed then. Saves from before quests leave the quest as it is.
+- "Get back before dark" fails if Rook is outside the base at dusk; a "survive" task can fail at dawn. Then a prompt offers **Load last saved** (greyed out with no save) or **Restart quest** (the run carries on).
+- The HUD shows the quest, its task and progress, and the points under the survivor panel; an amber arrow points to the task's place, the nearest spot still to search, or the base, from the screen edge. Slot cards on the home page show the slot's points. Deleting a slot deletes its quests too.
