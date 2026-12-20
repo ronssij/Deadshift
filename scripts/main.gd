@@ -2433,6 +2433,10 @@ func _build_hud() -> void:
 	hud.over.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	hud.over.grow_vertical = Control.GROW_DIRECTION_BOTH
 	hud.over.visible = false
+	# a rotting zombie hand for the mouse (tools/make_cursor.py); the click point is the finger tip
+	var hand := tex("res://assets/ui/cursor.png")
+	for shape in [Input.CURSOR_ARROW, Input.CURSOR_CROSS, Input.CURSOR_POINTING_HAND]:
+		Input.set_custom_mouse_cursor(hand, shape, Vector2(5, 2))
 	Input.set_default_cursor_shape(Input.CURSOR_CROSS)
 
 
