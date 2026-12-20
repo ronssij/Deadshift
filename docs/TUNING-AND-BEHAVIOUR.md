@@ -119,7 +119,7 @@ The types:
 | Walk speed (standing / crouched / crawling) | 40 / 24 / 12 | `hero.gd` `STANCE_SPEED` |
 | Walk speed while aiming or busy | at most 26 | `hero.gd` `tick` |
 | Run speed | 62 | `hero.gd` `tick` |
-| Bike speed | 100 | `hero.gd` `BIKE_SPEED` |
+| Bike speed | 80 (about 36 km/h; Rook sprints at 62) | `hero.gd` `BIKE_SPEED` |
 | Meds heal | +40 health | `hero.gd`, `main.gd` |
 | Starting supplies | 30 scrap, 1 meds, pistol with 12 + 36 rounds | `main.gd`, `hero.gd` |
 | How far zombies notice him (share of normal), standing / crouched / crawling | 1.0 / 0.6 / 0.35 | `hero.gd` `stealth()` |

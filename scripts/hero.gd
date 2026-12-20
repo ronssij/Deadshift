@@ -187,7 +187,7 @@ func tick(delta: float) -> void:
 
 # riding: fast and fairly quiet (the chain rattles a little), but no fighting, searching or crouching
 var riding = null  # the bike Dictionary Rook is on, or null
-const BIKE_SPEED := 100.0
+const BIKE_SPEED := 80.0  # about 36 km/h at 8 units a metre; Rook sprints at 62
 
 
 func _ride(mv: Vector2, delta: float) -> void:
