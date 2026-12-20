@@ -5,6 +5,11 @@ The art is drawn by code in `lookdev/index.html`. To re-export after changing it
 1. `python3 tools/export_server.py lookdev assets` (serves the look-dev page on http://127.0.0.1:8765 and saves POSTed files into `assets/`)
 2. Open http://127.0.0.1:8765/index.html, wait for the town to draw, then paste `tools/export.js` into the browser console.
 3. `godot --headless --import --path .` to re-import.
+The server also serves `assets/` at `/assets/`, so the page can play the game's own sounds in the character sheets.
+
+4. If the export wrote fewer props than before, delete the leftover `assets/props/p<N>.png` and `p<N>_sh.png` files past the new count.
+
+The town layout is the `TOWN` table in `lookdev/index.html`: one place per block, `a|b` for two half-block places, `town` for a block filled with ordinary buildings (two rows fronting south with back yards between, side yards between houses, now and then an empty lot, plus a little yard clutter). Shop, police and fire halves get neighbours along the same street. Nothing may stand in the strip in front of a searchable building. `map.json` carries a `town` number; raise it in `tools/export.js` whenever the layout changes, so older saves stop restoring loot that now belongs to other buildings.
 
 Character sheets: 80x64 cells, anchor (40,42), rows S,SW,W,NW,N,NE,E,SE, one column per frame.
 

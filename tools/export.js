@@ -13,11 +13,11 @@ const props=[];
 for(let i=0;i<D.GOBJ.length;i++){const o=D.GOBJ[i];if(!o.s)o.s=D.render(o.P,{rot:Math.PI/4,scale:1,shadow:true});let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9,zt=0;
  for(const p of o.P){const b=D.pbox(p);zt=Math.max(zt,b[5]);if(p.e||b[2]>1.5)continue;x0=Math.min(x0,b[0]);y0=Math.min(y0,b[1]);x1=Math.max(x1,b[3]);y1=Math.max(y1,b[4]);}
  await post(`props/p${i}.png`,o.s.cv);await post(`props/p${i}_sh.png`,o.s.sh);
- props.push({i,x:o.x,y:o.y,ax:o.s.ax,ay:o.s.ay,fp:[x0,y0,x1,y1],h:zt,lamp:!!(o.lamp||o.lampS),lo:o.lo||[0,14],loot:o.loot?[o.x+(x0+x1)/2,o.y+y1+6]:null,fire:!!o.fire,tl:!!o.tl,win:o.win||null});}
+ props.push({i,x:o.x,y:o.y,ax:o.s.ax,ay:o.s.ay,fp:[x0,y0,x1,y1],h:zt,lamp:!!(o.lamp||o.lampS),lo:o.lo||[0,14],loot:o.loot?[o.x+(x0+x1)/2,o.y+y1+6]:null,fire:!!o.fire,tl:!!o.tl,win:o.win||null,bike:o.bike?(o.by?2:1):0,lk:o.lk||null});}
 await post('props/props.json',JSON.stringify(props));
 const SQ=Math.SQRT2,W=Math.ceil(2*(D.MAP+300)/SQ/16)*16,H=Math.ceil(((2*D.MAP+150)/(2*SQ)+190)/16)*16,OX=W/2,OY=110,c=mk(W,H),g=c.getContext('2d'),im=g.createImageData(W,H);
 for(let py=0;py<H;py++)for(let px=0;px<W;px++){const u=px-OX,v=(py-OY)*2,x=(u*SQ+v*SQ)/2,y=(v*SQ-u*SQ)/2,col=D.rgb(D.gAtGame(x,y)),k=(py*W+px)*4;im.data[k]=col[0];im.data[k+1]=col[1];im.data[k+2]=col[2];im.data[k+3]=255;}
 g.putImageData(im,0,0);await post('ground.png',c);
-await post('map.json',JSON.stringify({ox:OX,oy:OY,w:W,h:H,gmin:-150,gmax:D.MAP+150,map:D.MAP}));
+await post('map.json',JSON.stringify({ox:OX,oy:OY,w:W,h:H,gmin:-150,gmax:D.MAP+150,map:D.MAP,town:4}));
 console.log('export done',props.length,'props');
 })();
