@@ -13,6 +13,7 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 - A run lives in one of three save slots. It starts on the morning of day 1 at the base, in the block beside the city-centre crossroads, with a pistol, a little scrap and one meds.
 - Days and nights alternate. Rook scavenges the town by day and defends the base by night.
 - The run ends when Rook dies or the generator at the heart of the base is destroyed. Either way the slot's save is deleted and "Try again" starts a fresh run in the same slot.
+- The town ends in a wall of drifting dust: the haze thickens over the last stretch of the map and is solid past its edge, so the map border and the dead ends of the roads never show. Rook and the dead can't walk out into it.
 - The game saves itself at every dawn. The player can also save from the pause menu at any time, and "Restart from last save" (with a confirmation) goes back to it.
 
 ### Day
@@ -56,6 +57,8 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 - Holding search for a moment collects it: ammo, scrap, sometimes meds, and once Rook has the shotgun, sometimes shells. The shotgun itself turns up early, by the 7th search at the latest.
 - Searching rattles every half second and clanks when it finishes. How loud depends on what's inside: scrap and a shotgun are loud, ammo and shells rattle, meds barely make a sound. A ring and a QUIET / NOISY / LOUD tag on screen show how far it carried.
 - A searched spot stays empty until the next dawn.
+- What a spot holds depends on the place: police stations, the jail and the gun shop hold more rounds and shells; pharmacies and fire stations more often hold meds; gas stations, garages, factories and the hardware store hold more scrap. Houses, shops, malls, schools, parks, cemeteries and the rest give the normal mix.
+- A save made on an older town layout keeps the run but starts every supply spot unsearched, since the spots belong to different buildings now.
 
 ### Building
 
@@ -172,6 +175,14 @@ Code: `main.gd` `ZT`; spawn weights apply to the night horde (`_pick_type`, `_we
 
 Any zombie within a noise's radius chases Rook. While Rook is crouched or crawling, none of his noises are heard except gunfire.
 
+Pressed against a building wall, Rook is in cover: no zombie can see him, and any zombie already chasing him loses him and searches the spot instead. His noises are still heard, but zombies only come to the sound and sniff around; they never attack him while he stays against the wall, even right after he shoots one. Buildings also stop bullets: a shot ends at the first building wall in its path.
+
+| Parameter | Value | Code |
+|---|---|---|
+| What counts as a building | solid prop at least 30 tall with a footprint of 1200 or more (not cars, lamps or fences) | `main.gd` `BUILDING_H`, `BUILDING_AREA` |
+| Hugging distance | Rook within 6 units of a building wall | `main.gd` `HUG_DIST` |
+| Searching a sound heard in cover | 8 s | `main.gd` `noise` |
+
 | Noise | Radius | Code |
 |---|---|---|
 | Walking | silent | `hero.gd` |
@@ -192,6 +203,13 @@ Any zombie within a noise's radius chases Rook. While Rook is crouched or crawli
 | Night horde size | 24 + 14 per day after the first | `main.gd` `_start_night` |
 | Night packs | 3 to 5 from one edge, all spawned in the first half of the night | `main.gd` `_process` |
 
+## Map edge
+
+| Parameter | Value | Code |
+|---|---|---|
+| Walk limit | nobody gets closer than 8 units to the map edge (loot sits right up to it) | `main.gd` `EDGE_WALK`, `walk_clamp` |
+| Edge haze | starts 230 units inside the edge, solid 60 units past it | `main.gd` `EDGE_FOG`, `edge_fog.gdshader` `solid` |
+
 ## Supplies
 
 | Parameter | Value | Code |
@@ -200,7 +218,10 @@ Any zombie within a noise's radius chases Rook. While Rook is crouched or crawli
 | Search time | 1.5 s (day only) | `hero.gd` `tick` |
 | One search gives | 6 to 18 rounds, 5 to 15 scrap, meds 30% of the time | `main.gd` `loot_items` |
 | Shotgun | 20% a search, certain by the 7th search | `main.gd` `loot_items` |
-| Shells (once you have the shotgun) | 2 to 6, half the time | `main.gd` `loot_items` |
+| Shells (once you have the shotgun) | 2 to 6, half the time (90% at police and gun places) | `main.gd` `loot_items` |
+| Police station, jail, gun shop | rounds × 2 | `main.gd` `loot_items` |
+| Pharmacy, fire station | meds 80% of the time | `main.gd` `loot_items` |
+| Gas station, garage, factory, hardware store | scrap × 2 | `main.gd` `loot_items` |
 | Loudness (0 to 1) | 0.03 × scrap + 0.01 × rounds + 0.025 × shells + 0.02 × meds + 0.3 for a shotgun | `main.gd` `loot_loudness` |
 
 ## Base

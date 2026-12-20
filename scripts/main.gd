@@ -130,6 +130,7 @@ func _ready() -> void:
 	g.texture = tex("res://assets/ground.png")
 	g.centered = false
 	map_info = JSON.parse_string(FileAccess.get_file_as_string("res://assets/map.json"))
+	town_id = int(map_info.get("town", 1))
 	GMIN = map_info.gmin
 	GN = int(ceil((map_info.gmax - map_info.gmin) / CELL))
 	g.position = Vector2(-map_info.ox, -map_info.oy)
@@ -144,6 +145,7 @@ func _ready() -> void:
 	fx_node = _layer(10)
 	fx_node.draw.connect(_draw_fx)
 	_build_fog()
+	_build_edge_fog()
 	ambient = CanvasModulate.new()
 	add_child(ambient)
 	ghost_layer = CanvasLayer.new()  # own layer so night darkness doesn't dim the silhouettes
@@ -390,6 +392,40 @@ func _update_fog(delta: float) -> void:
 	fog_rect.size = half * 2.0
 
 
+# ---------- edge haze ----------
+# A wall of dust where the town ends hides the map edge and the dead ends of the roads.
+# Rook and the dead can't walk out past the edge. Loot sits right up to it, so the limit is tight.
+const EDGE_WALK := 8.0  # nobody walks closer than this to the map edge
+const EDGE_FOG := 230.0  # haze starts this far in, solid just past the edge
+var edge_rect: ColorRect
+var edge_mat: ShaderMaterial
+
+
+func _build_edge_fog() -> void:
+	var node := _layer(9)
+	edge_rect = ColorRect.new()
+	edge_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	edge_rect.light_mask = 0
+	node.add_child(edge_rect)
+	edge_mat = ShaderMaterial.new()
+	edge_mat.shader = load("res://scripts/edge_fog.gdshader")
+	edge_mat.set_shader_parameter("map_size", float(map_info.map))
+	edge_mat.set_shader_parameter("depth", EDGE_FOG)
+	edge_rect.material = edge_mat
+
+
+func _update_edge_fog() -> void:
+	edge_mat.set_shader_parameter("t", time)
+	edge_mat.set_shader_parameter("tint", ambient.color)
+	var half := get_viewport_rect().size / (2.0 * cam.zoom.x) + Vector2(40, 40)
+	edge_rect.position = cam.get_screen_center_position() - half
+	edge_rect.size = half * 2.0
+
+
+func walk_clamp(p: Vector2) -> Vector2:
+	return p.clamp(Vector2(EDGE_WALK, EDGE_WALK), Vector2(map_info.map - EDGE_WALK, map_info.map - EDGE_WALK))
+
+
 func fog_seen(p: Vector2) -> bool:
 	if not FOG_ON:
 		return true
@@ -491,8 +527,10 @@ func _build_props() -> void:
 			barricade_tex["v"] = i
 		if p.h >= 8 and not gate and p.fp[0] < p.fp[2]:
 			rects.append(Rect2(w.x + p.fp[0], w.y + p.fp[1], p.fp[2] - p.fp[0], p.fp[3] - p.fp[1]))
+			if p.h >= BUILDING_H and area >= BUILDING_AREA:
+				building_rects.append(rects[-1])
 		if p.loot != null:
-			loot.append({"pos": Vector2(p.loot[0], p.loot[1]), "searched": false})
+			loot.append({"pos": Vector2(p.loot[0], p.loot[1]), "searched": false, "kind": str(p.get("lk", "")) if p.get("lk") != null else ""})
 		if p.lamp:
 			_add_light(iso(w + Vector2(p.lo[0], p.lo[1])), 64.0, Color(1, 0.84, 0.6), 0.9, "lamp")
 		if p.fire:
@@ -1239,7 +1277,7 @@ func save_game() -> void:
 		"hero": {"pos": [h.wpos.x, h.wpos.y], "hp": h.hp, "ammo": h.ammo, "reserve": h.reserve, "mag": h.mag, "stash": h.stash,
 			"gun": h.gun, "shotgun": h.has_shotgun, "weapon": h.weapon, "light": h.light_on, "stance": h.stance, "facing": h.facing,
 			"bike": bikes.find(h.riding)},
-		"loot": loot.map(func(l): return [l.searched, l.get("items")]),
+		"town": town_id, "loot": loot.map(func(l): return [l.searched, l.get("items")]),
 		"barricades": barricades.map(func(b): return [b.c.x, b.c.y, b.v, b.hp]),
 		"bikes": bikes.map(func(b): return [b.pos.x, b.pos.y, b.facing]),
 		"zombies": zombies.filter(func(z): return not z.dead).map(func(z): return [z.wpos.x, z.wpos.y, z.kind, z.hp, z.max_hp, z.spd_mult]),
@@ -1279,7 +1317,9 @@ func load_game(morning := false) -> void:
 	h.light_on = s.light
 	h.stance = int(s.stance)
 	h.facing = int(s.facing)
-	for i in mini(loot.size(), d.loot.size()):
+	# a save from an older town layout: its loot list belongs to other buildings, so every spot starts unsearched
+	var same_town: bool = int(d.get("town", 1)) == town_id
+	for i in (mini(loot.size(), d.loot.size()) if same_town else 0):
 		loot[i].searched = d.loot[i][0]
 		loot[i].erase("items")
 		var it = d.loot[i][1]
@@ -1388,13 +1428,48 @@ func find_path(a: Vector2, b: Vector2) -> PackedVector2Array:
 func random_open_point(near: Vector2, r: float) -> Vector2:
 	for i in 8:
 		var p := near + Vector2(randf_range(-r, r), randf_range(-r, r))
-		p = p.clamp(Vector2(GMIN + 40, GMIN + 40), Vector2(map_info.gmax - 40, map_info.gmax - 40))
+		p = walk_clamp(p)
 		if not astar.is_point_solid(cell_of(p)):
 			return p
 	return near
 
 
+# ---------- buildings: cover ----------
+# Rook pressed against a building wall can't be seen. Zombies still hear him, but only come to
+# the sound and sniff around; they don't attack him there. Buildings also stop bullets.
+const BUILDING_H := 30.0  # props this tall with this big a footprint count as buildings (not cars, lamps, fences)
+const BUILDING_AREA := 1200.0
+const HUG_DIST := 6.0  # Rook within this many units of a building wall is hugging it
+var building_rects: Array = []
+var hugging := false
+var town_id := 1  # which town layout the map was exported from; saves from another layout skip loot  # updated every frame
+
+
+func _hugging_building() -> bool:
+	for r in building_rects:
+		if r.grow(hero.radius + HUG_DIST).has_point(hero.wpos):
+			return true
+	return false
+
+
+func _ray_rect(o: Vector2, d: Vector2, r: Rect2) -> float:
+	# distance along the ray to where it enters the rect, or INF
+	var t0 := -INF
+	var t1 := INF
+	for a in 2:
+		if absf(d[a]) < 0.00001:
+			if o[a] < r.position[a] or o[a] > r.end[a]:
+				return INF
+			continue
+		var ta := (r.position[a] - o[a]) / d[a]
+		var tb := (r.end[a] - o[a]) / d[a]
+		t0 = maxf(t0, minf(ta, tb))
+		t1 = minf(t1, maxf(ta, tb))
+	return t0 if t0 <= t1 and t0 >= 0.0 else INF
+
+
 func push_out(p: Vector2, rad: float) -> Vector2:
+	p = walk_clamp(p)
 	for r in rects:
 		p = _push(p, rad, r)
 	for b in barricades:
@@ -1698,12 +1773,14 @@ func _process(delta: float) -> void:
 	if melee_block and not Input.is_action_pressed("melee"):
 		melee_block = false
 	hero.tick(delta)
+	hugging = not hero.dead and _hugging_building()
 	for z in zombies.duplicate():
 		z.tick(delta)
 	_separate()
 	_update_ghosts()
 	_update_camera(delta)
 	_update_fog(delta)
+	_update_edge_fog()
 
 	for f in fx:
 		f.t += delta
@@ -1789,7 +1866,7 @@ func _spawn_point_night() -> Vector2:
 	# the horde gathers in the dark 380-600 units from the base, out of Rook's sight
 	for i in 16:
 		var p := CORE + Vector2.from_angle(randf() * TAU) * randf_range(380.0, 600.0)
-		p = p.clamp(Vector2(GMIN + 40, GMIN + 40), Vector2(map_info.gmax - 40, map_info.gmax - 40))
+		p = walk_clamp(p)
 		if p.distance_to(hero.wpos) > 180.0 and not astar.is_point_solid(cell_of(p)):
 			return p
 	return CORE + Vector2(500, -200)
@@ -1854,14 +1931,24 @@ func noise(p: Vector2, r: float, gunfire := false) -> void:
 	for z in zombies:
 		if z.dead or z.wpos.distance_to(p) >= r or z.target is Dictionary:
 			continue
+		if hugging:
+			z.chasing = false  # Rook is in cover: they come to the sound, not for him
+			z.target = p + Vector2(randf_range(-20, 20), randf_range(-20, 20))
+			z.heard_t = 8.0
+			continue
 		z.chasing = true
 		z.target = "hero"
 
 
 func raycast_zombie(o: Vector2, d: Vector2, rng: float) -> Dictionary:
-	# ponytail: bullets ignore walls; add ray-vs-rect blocking if shooting through buildings feels wrong.
+	# bullets stop at the first building wall; the result has "t" (and "z" only if a zombie was hit)
 	var best := {}
 	var bt := rng
+	for r in building_rects:
+		var wt := _ray_rect(o, d, r)
+		if wt < bt:
+			bt = wt
+			best = {"t": wt}
 	for z in zombies:
 		if z.dead:
 			continue
@@ -1938,11 +2025,16 @@ func loot_near(p: Vector2):
 func loot_items(l: Dictionary) -> Dictionary:
 	# contents are rolled the first time anyone looks, so peeking shows exactly what searching gives
 	if not l.has("items"):
-		var it := {"ammo": randi_range(6, 18), "scrap": randi_range(5, 15), "meds": 1 if randf() < 0.3 else 0, "shells": 0, "shotgun": false}
+		var k: String = l.get("kind", "")
+		# themed places: police and gun shops hold more rounds, pharmacies and fire stations more meds, gas stations, garages and hardware more scrap
+		var am := 2 if k in ["police", "gun"] else 1
+		var sc := 2 if k in ["gas", "garage", "hardware"] else 1
+		var md := 0.8 if k in ["pharmacy", "fire"] else 0.3
+		var it := {"ammo": randi_range(6, 18) * am, "scrap": randi_range(5, 15) * sc, "meds": 1 if randf() < md else 0, "shells": 0, "shotgun": false}
 		# the shotgun turns up in roughly one search in five (guaranteed by the 7th); after that, shells do
 		if not hero.has_shotgun and (randf() < 0.2 or searches_done >= 6):
 			it.shotgun = true
-		elif hero.has_shotgun and randf() < 0.5:
+		elif hero.has_shotgun and randf() < (0.9 if am == 2 else 0.5):
 			it.shells = randi_range(2, 6)
 		l["items"] = it
 	return l.items

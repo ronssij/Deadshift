@@ -261,7 +261,7 @@ func _shoot() -> void:
 	var end: Vector2 = wpos + dir * (RANGE if hit.is_empty() else float(hit.t))
 	main.add_tracer(wpos, end)
 	main.sfx("shot", wpos, -3.0)
-	if not hit.is_empty():
+	if hit.has("z"):
 		hit.z.damage(BULLET_DMG * hit.z.t.bullet, dir)
 	main.noise(wpos, 130.0, true)
 
@@ -286,7 +286,7 @@ func _shotgun() -> void:
 		var dir := aim.rotated(randf_range(-0.26, 0.26))
 		var hit: Dictionary = main.raycast_zombie(wpos, dir, 120.0)
 		main.add_tracer(wpos, wpos + dir * (120.0 if hit.is_empty() else float(hit.t)))
-		if not hit.is_empty():
+		if hit.has("z"):
 			hit.z.damage(16.0 * hit.z.t.bullet, dir)
 	main.sfx("shotgun", wpos, 0.0)
 	main.noise(wpos, 220.0, true)

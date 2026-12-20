@@ -80,6 +80,8 @@ func tick(delta: float) -> void:
 	if think <= 0.0:
 		_choose_target()
 		think = 0.4
+	if main.hugging and target is String and target == "hero":
+		_lose_hero()  # Rook pressed against a building: never attack him there (even right after being shot)
 
 	var goal := _goal()
 	var d := wpos.distance_to(goal)
@@ -156,13 +158,10 @@ func _choose_target() -> void:
 		else:
 			aggro *= 1.15
 	var dist: float = wpos.distance_to(h.wpos)
-	if not h.dead and dist < aggro:
+	if not h.dead and dist < aggro and not main.hugging:  # against a building wall he can't be seen
 		chasing = true
-	if chasing and (h.dead or dist > (LOSE_DIST_NIGHT if main.is_night else LOSE_DIST)):
-		# Rook got away: search where he was last seen for a while
-		chasing = false
-		target = h.wpos + Vector2(randf_range(-20, 20), randf_range(-20, 20))
-		heard_t = 8.0
+	if chasing and (h.dead or main.hugging or dist > (LOSE_DIST_NIGHT if main.is_night else LOSE_DIST)):
+		_lose_hero()
 	elif chasing:
 		target = "hero"
 	elif target is Dictionary and main.barricades.has(target):
@@ -179,6 +178,15 @@ func _choose_target() -> void:
 		target = null
 		if wpos.distance_to(wander_to) < 8.0 or randf() < 0.05:
 			wander_to = main.random_open_point(wpos, 70.0)
+
+
+func _lose_hero() -> void:
+	# Rook got away or went into cover: search where he was last seen for a while
+	chasing = false
+	target = main.hero.wpos + Vector2(randf_range(-20, 20), randf_range(-20, 20))
+	heard_t = 8.0
+	if state == "attack":
+		state = "move"
 
 
 func _goal() -> Vector2:
