@@ -86,7 +86,13 @@ func move(v: Vector2) -> void:
 	dist += wpos.distance_to(old)
 
 
+var sort_dy := 0.0  # draw-order nudge past long walls and fences; the sprite is moved back by the same amount
+
+
 func sync() -> void:
-	position = main.iso(wpos)
+	var p: Vector2 = main.iso(wpos)
+	sort_dy = main.sort_y(wpos) - p.y
+	position = p + Vector2(0, sort_dy)
+	spr.position.y = -sort_dy
 	if ghost:
-		ghost.position = position
+		ghost.position = p

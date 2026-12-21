@@ -261,6 +261,9 @@ func event(kind: String, d: Dictionary) -> String:
 					cur.spoiled = false
 			elif there:
 				return _advance()
+		["tick", "home"]:
+			if d.get("in_base", false):  # done the moment he is inside the walls; dusk outside still fails
+				return _advance()
 		["tick", "collect"]:
 			if int(d.get(t.res, 0)) >= t.n:
 				return _advance()

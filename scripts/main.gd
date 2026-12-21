@@ -11,7 +11,7 @@ const BASE_OFS := Vector2(810, 480)  # the base sits in the block beside the cit
 const CORE := Vector2(252, 500) + BASE_OFS
 const CORE_MAX := 500.0
 const CORE_APPROACH := Vector2(236, 486) + BASE_OFS
-const DAY_LEN := 480.0  # 8 min
+const DAY_LEN := 960.0  # 16 min
 const NIGHT_LEN := 240.0  # 4 min
 const BARRICADE_COST := 10
 const BARRICADE_HP := 150.0
@@ -42,9 +42,10 @@ var help_tab := -1  # -1: follow the last device used; 0 keyboard & mouse; 1 con
 var help_tabs: Array = []
 var searches_done := 0
 var inv_cards: Array = []
+var portrait_box := Rect2()  # Rook's pixels in the idle cell, for the inventory portrait
 var goto_mark := Vector2.INF
 var goto_t := 0.0
-var hero_selected := false
+var hero_selected := true  # selected from the start on keyboard and mouse too; clicking Rook (or R3) toggles it
 var lock_target = null  # zombie Rook auto-faces while selected
 var lock_manual := false  # target picked with a right-stick flick: keep it until it dies or gets away
 var pad_seen := false
@@ -202,6 +203,25 @@ func _layer(z: int) -> Node2D:
 
 
 var occluders: Array = []  # {rect: screen Rect2, key: draw order, img: Image}
+var thin_props: Array = []  # long thin props (walls, fences, gate doors): {r: world footprint, sy: their draw-order y, x: runs along x}
+
+
+# Draw order for a character. Props sort by their middle, so next to a long wall's end a character on the far
+# side would draw over it. Near a wall or fence, sort just behind or in front of it by which side they are on.
+func sort_y(w: Vector2) -> float:
+	var y := iso(w).y
+	for t in thin_props:
+		var r: Rect2 = t.r
+		var along: float = w.x if t.x else w.y
+		var across: float = w.y if t.x else w.x
+		var lo: float = r.position.x if t.x else r.position.y
+		var hi: float = r.end.x if t.x else r.end.y
+		var mid: float = r.get_center().y if t.x else r.get_center().x
+		if along < lo - 3.0 or along > hi + 3.0 or absf(across - mid) > 14.0:
+			continue
+		y = minf(y, t.sy - 0.5) if across < mid else maxf(y, t.sy + 0.5)
+	return y
+
 var _ghost_mats := {}
 var ghost_layer: CanvasLayer
 var cam: Camera2D
@@ -333,15 +353,18 @@ void fragment() {
 
 
 func _occluded(a) -> bool:
-	var p: Vector2 = a.position
-	var key: float = a.wpos.x + a.wpos.y
+	var p: Vector2 = iso(a.wpos)
+	var key: float = (a.position.y - iso(Vector2.ZERO).y) / iso(Vector2(1, 1)).y * 2.0  # the nudged draw order, as x + y
+	var body := Rect2(p + Vector2(-4, -21), Vector2(8, 19))
 	for o in occluders:
-		if o.key <= key or not o.rect.grow(2).has_point(p + Vector2(0, -12)):
+		if o.key <= key or not o.rect.intersects(body):
 			continue
-		for dy in [-5, -12, -19]:
-			var q := Vector2i(p + Vector2(0, dy) - o.rect.position)
-			if q.x >= 0 and q.y >= 0 and q.x < o.img.get_width() and q.y < o.img.get_height() and o.img.get_pixel(q.x, q.y).a > 0.5:
-				return true
+		# a grid over the whole body, so a prop covering only his side, or chain-link with holes, still counts
+		for dx in [-3, 0, 3]:
+			for dy in [-3, -7, -11, -15, -19]:
+				var q := Vector2i(p + Vector2(dx, dy) - o.rect.position)
+				if q.x >= 0 and q.y >= 0 and q.x < o.img.get_width() and q.y < o.img.get_height() and o.img.get_pixel(q.x, q.y).a > 0.5:
+					return true
 	return false
 
 
@@ -530,6 +553,10 @@ func _build_props() -> void:
 		s.light_mask = 2
 		world_node.add_child(s)
 		_add_occluder(p, w)
+		var fw: float = p.fp[2] - p.fp[0]
+		var fd: float = p.fp[3] - p.fp[1]
+		if p.h >= 8 and maxf(fw, fd) > 16.0 and minf(fw, fd) <= 6.0:
+			thin_props.append({"r": Rect2(w + Vector2(p.fp[0], p.fp[1]), Vector2(fw, fd)), "sy": s.position.y, "x": fw > fd})
 		var area: float = (p.fp[2] - p.fp[0]) * (p.fp[3] - p.fp[1])
 		if p.h >= 14 and not (area < 40.0 and p.h > 45.0):  # skip lamp and traffic-light poles
 			var img: Image = s.texture.get_image()
@@ -1697,19 +1724,19 @@ func _process(delta: float) -> void:
 		inv_sel = ["pistol", "shotgun", "bat"].find(hero.weapon)
 	elif inv_open:
 		# D-pad, left stick or arrow keys move the focus; A / Enter / E picks it
-		if Input.is_action_just_pressed("nav_left"):
-			inv_sel = (inv_sel + 3) % 4 if inv_sel < 3 else 3
-		if Input.is_action_just_pressed("nav_right"):
-			inv_sel = (inv_sel + 1) % 3 if inv_sel < 3 else 3
+		# cards: the three weapons (0-2, a column), then the bag slots (a grid of INV_COLS)
+		var last := 2 + BAG_SLOTS
+		if Input.is_action_just_pressed("nav_up"):
+			inv_sel = inv_sel - 1 if inv_sel <= 2 else (inv_sel - INV_COLS if inv_sel - INV_COLS >= 3 else 2)
 		if Input.is_action_just_pressed("nav_down"):
-			inv_sel = 3
-		if Input.is_action_just_pressed("nav_up") and inv_sel == 3:
-			inv_sel = ["pistol", "shotgun", "bat"].find(hero.weapon)
-		if Input.is_action_just_pressed("nav_ok"):
-			if inv_sel == 3:
-				_use_meds()
-			elif _equip(["pistol", "shotgun", "bat"][inv_sel]):
-				inv_open = false
+			inv_sel = inv_sel + 1 if inv_sel <= 2 else mini(inv_sel + INV_COLS, last)
+		if Input.is_action_just_pressed("nav_left") and inv_sel > 3:
+			inv_sel -= 1
+		if Input.is_action_just_pressed("nav_right") and inv_sel >= 3:
+			inv_sel = mini(inv_sel + 1, last)
+		inv_sel = clampi(inv_sel, 0, last)
+		if Input.is_action_just_pressed("nav_ok") and inv_sel < inv_cards.size():
+			_inv_use(inv_cards[inv_sel].id)
 	if Input.is_action_just_pressed("minimap") and not game_over and not show_help and not paused:
 		minimap_on = not minimap_on
 		var cf := ConfigFile.new()
@@ -1732,13 +1759,10 @@ func _process(delta: float) -> void:
 			_equip(["pistol", "shotgun", "bat"][i])
 	if inv_open and Input.is_action_just_pressed("goto"):
 		var m: Vector2 = hud.ctl.get_local_mouse_position()
-		for c in inv_cards:
-			if c.rect.has_point(m):
-				if c.id == "meds":
-					_use_meds()
-				elif c.id != "scrap":
-					_equip(c.id)
-					inv_open = false
+		for n in inv_cards.size():
+			if inv_cards[n].rect.has_point(m):
+				inv_sel = n
+				_inv_use(inv_cards[n].id)
 	if paused and not show_help:
 		_pause_tick()
 	if quest_fail and not paused and not show_help:
@@ -1815,7 +1839,7 @@ func _process(delta: float) -> void:
 		melee_block = false
 	hero.tick(delta)
 	hugging = not hero.dead and _hugging_building()
-	_quest_event("tick", {"pos": hero.wpos, "riding": hero.riding != null, "scrap": scrap, "meds": meds,
+	_quest_event("tick", {"pos": hero.wpos, "in_base": in_base(hero.wpos), "riding": hero.riding != null, "scrap": scrap, "meds": meds,
 		"chased": zombies.any(func(z): return not z.dead and z.chasing)})
 	for z in zombies.duplicate():
 		z.tick(delta)
@@ -2060,8 +2084,11 @@ func _quest_path(i: int) -> String:
 	return "user://quests%d.json" % i
 
 
+const BASE_AREA := Rect2(Vector2(30, 360) + BASE_OFS, Vector2(240, 180))
+
+
 func in_base(p: Vector2) -> bool:
-	return Rect2(Vector2(30, 360) + BASE_OFS, Vector2(240, 180)).has_point(p)
+	return BASE_AREA.has_point(p)
 
 
 func _quest_world() -> Dictionary:
@@ -2173,7 +2200,7 @@ func _draw_quest_fail(vp: Vector2) -> void:
 
 
 func _quest_target() -> Variant:
-	# where the current task points: a marked place, or the base for "home" and "survive"
+	# where the current task points: a marked place, the base for "home" and "survive", or the nearest cache to loot
 	var t := quests.task()
 	if t.is_empty():
 		return null
@@ -2192,7 +2219,13 @@ func _quest_target() -> Variant:
 				best = l.pos
 		return best if best != null else best_any
 	if t.type in ["home", "survive", "build"]:
-		return Vector2(165, 440) + BASE_OFS
+		return BASE_AREA.get_center()
+	if t.type == "collect":
+		var best = null
+		for l in loot:
+			if not l.searched and (best == null or hero.wpos.distance_to(l.pos) < hero.wpos.distance_to(best)):
+				best = l.pos
+		return best
 	return null
 
 
@@ -2389,21 +2422,39 @@ func collect(l: Dictionary) -> void:
 	var it := loot_items(l)
 	l.searched = true
 	l.erase("items")
-	hero.add_reserve("pistol", it.ammo)
-	scrap += it.scrap
-	meds += it.meds
-	var txt := "+%d ammo  +%d scrap" % [it.ammo, it.scrap] + ("  +1 meds" if it.meds else "")
+	# only what fits in the bag comes out; the rest waits in the cache for another trip
+	var got := {}
+	for k in ["meds", "ammo", "scrap", "shells"]:
+		if k == "shells" and not hero.has_shotgun:
+			continue
+		got[k] = mini(it[k], _bag_room(k))
+		it[k] -= got[k]
+		match k:
+			"meds": meds += got[k]
+			"scrap": scrap += got[k]
+			"ammo": hero.add_reserve("pistol", got[k])
+			"shells": hero.add_reserve("shotgun", got[k])
+	var left: bool = it.ammo + it.scrap + it.meds + it.shells > 0
+	if left:
+		l.searched = false
+		l["items"] = it
+	var first: bool = not l.get("opened", false)
+	l["opened"] = true
+	var txt := "+%d ammo  +%d scrap" % [got.ammo, got.scrap] + ("  +%d meds" % got.meds if got.meds else "")
 	if it.shotgun and not hero.has_shotgun:
 		hero.has_shotgun = true
 		hero.stash["shotgun"] = [hero.SG_MAG, 6]
 		txt = "FOUND A SHOTGUN!  " + txt
 		show_msg("Found a shotgun! Press 2 or open Tab to equip it.")
 		sfx("pump", l.pos, 0.0)
-	elif it.shells > 0:
-		hero.add_reserve("shotgun", it.shells)
-		txt += "  +%d shells" % it.shells
-	searches_done += 1
-	_quest_event("search", {"kind": l.get("kind", "")})
+	elif got.get("shells", 0) > 0:
+		txt += "  +%d shells" % got.shells
+	if left:
+		txt += "  BAG FULL"
+		show_msg("Bag full. The rest stays here: use scrap on barricades or meds to make room.")
+	if first:
+		searches_done += 1
+		_quest_event("search", {"kind": l.get("kind", "")})
 	fx.append({"type": "text", "pos": l.pos, "text": txt, "t": 0.0, "life": 2.0})
 	_loot_noise(l, 15.0 + 40.0 * loot_loudness(it))
 
@@ -2446,18 +2497,51 @@ func _place_center(m: Vector2) -> Vector2:
 	return Vector2(round(m.x / 4.0) * 4.0, round(m.y / 4.0) * 4.0)
 
 
-func _can_place(r: Rect2, near := true) -> bool:
-	if scrap < BARRICADE_COST or (near and hero.wpos.distance_to(r.get_center()) > 60.0):
-		return false
+const PLACE_CLUTTER := 16.0  # props no longer than this on either side (lamp posts, poles, trash, tires, crates) don't stop a barricade; fences, walls and gate doors do
+const PLACE_SNAP := 16.0  # a blocked spot slides to the nearest free one this far away
+
+
+func _can_place(r: Rect2, near := true, pool = null) -> bool:
+	return _place_why(r, near, pool) == ""
+
+
+# why a barricade can't go in r, or "" when it can
+func _place_why(r: Rect2, near := true, pool = null) -> String:
+	if scrap < BARRICADE_COST:
+		return "Need %d scrap" % BARRICADE_COST
+	if near and hero.wpos.distance_to(r.get_center()) > 60.0:
+		return "Too far"
 	if r.grow(hero.radius).has_point(hero.wpos):
-		return false
-	for o in rects:
-		if o.intersects(r):
-			return false
+		return "Rook is in the way"
 	for b in barricades:
 		if b.rect.intersects(r):
-			return false
-	return true
+			return "Barricade already there"
+	for o in (rects if pool == null else pool):
+		if o.intersects(r) and maxf(o.size.x, o.size.y) > PLACE_CLUTTER:
+			return "Blocked"
+	return ""
+
+
+# the free barricade centre nearest c (c itself when free), or null when nothing within PLACE_SNAP fits
+func _free_spot(c: Vector2, vertical: bool):
+	var area := _barricade_rect(c, vertical).grow(PLACE_SNAP + 1.0)
+	var pool: Array = []  # only the props near the cursor, so the search stays cheap
+	for o in rects:
+		if o.intersects(area):
+			pool.append(o)
+	if _can_place(_barricade_rect(c, vertical), false, pool):
+		return c
+	var best = null
+	var bd := INF
+	var n := int(PLACE_SNAP / 4.0)
+	for i in range(-n, n + 1):
+		for j in range(-n, n + 1):
+			var q := c + Vector2(i, j) * 4.0
+			var d := q.distance_to(c)
+			if d <= PLACE_SNAP and d < bd and _can_place(_barricade_rect(q, vertical), false, pool):
+				best = q
+				bd = d
+	return best
 
 
 # building where the player points (mouse or right stick): Rook walks over and puts it up when he gets there
@@ -2465,11 +2549,12 @@ var build_order = null  # {c, v, stand} or null
 
 
 func _order_build(m: Vector2) -> void:
-	var c := _place_center(m)
-	var r := _barricade_rect(c, place_vertical)
-	if not _can_place(r, false):
+	var found = _free_spot(_place_center(m), place_vertical)
+	if found == null:
 		sfx("dry", hero.wpos, -8.0)
+		show_msg("Can't build there: %s." % _place_why(_barricade_rect(_place_center(m), place_vertical), false).to_lower())
 		return
+	var c: Vector2 = found
 	# stand beside the long side facing Rook, out of the barricade's footprint
 	var side := Vector2(1, 0) if place_vertical else Vector2(0, 1)
 	var stand: Vector2 = c + side * signf(side.dot(hero.wpos - c) + 0.001) * (hero.radius + 7.0)
@@ -2489,13 +2574,14 @@ func _tick_build_order() -> void:
 		build_order = null
 		hero.goto_path.clear()
 		var r := _barricade_rect(o.c, o.v)
-		if _can_place(r):
+		var why := _place_why(r)
+		if why == "":
 			scrap -= BARRICADE_COST
 			_add_barricade(o.c, o.v, BARRICADE_HP)
 			_quest_event("build", {})
 			sfx("hit", o.c, -6.0, 0.7)
 		else:
-			show_msg("Can't build there.")
+			show_msg("Can't build there: %s." % why.to_lower())
 	elif hero.goto_path.is_empty():
 		build_order = null  # the player walked off: drop the order
 
@@ -2719,10 +2805,15 @@ func _draw_fx() -> void:
 		_bar(iso(CORE) + Vector2(-12, -22), core_hp / CORE_MAX)
 
 	if place_mode and not game_over:
-		var r := _barricade_rect(_place_center(cursor_world()), place_vertical)
-		var ok := _can_place(r, false)
+		# the ghost shows where it will really go (slid to a free spot if the cursor's is blocked), or red with the reason
+		var want := _place_center(cursor_world())
+		var found = _free_spot(want, place_vertical)
+		var ok := found != null
+		var r := _barricade_rect(found if ok else want, place_vertical)
 		var pts := PackedVector2Array([iso(r.position), iso(Vector2(r.end.x, r.position.y)), iso(r.end), iso(Vector2(r.position.x, r.end.y))])
 		fx_node.draw_colored_polygon(pts, Color(0.3, 1, 0.4, 0.35) if ok else Color(1, 0.3, 0.3, 0.35))
+		if not ok:
+			_text(iso(r.get_center()) + Vector2(-40, -14), _place_why(r, false), Color(1, 0.55, 0.5))
 	if build_order != null:
 		var r2 := _barricade_rect(build_order.c, build_order.v)
 		var q := PackedVector2Array([iso(r2.position), iso(Vector2(r2.end.x, r2.position.y)), iso(r2.end), iso(Vector2(r2.position.x, r2.end.y)), iso(r2.position)])
@@ -3029,7 +3120,7 @@ func _draw_hud() -> void:
 	if place_mode and not game_over:
 		var s := ("BUILD   R-stick: aim   RT: build there (%d scrap)   D-Left: rotate   RB: exit" if pad_active else "BUILD   click: build there (%d scrap)   T: rotate   B: exit") % BARRICADE_COST
 		var w := _tw(s, 8) + 16
-		var r := Rect2((vp.x - w) / 2, vp.y - 26, w, 16)
+		var r := Rect2((vp.x - w) / 2, vp.y - 50, w, 16)
 		c.draw_style_box(_sb(Color(0.25, 0.18, 0.05, 0.9), C_AMBER), r)
 		_t(r.position + Vector2(0, 11), s, 8, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, w)
 	var hp := Vector2(vp.x - 8, vp.y - 20)
@@ -3038,13 +3129,14 @@ func _draw_hud() -> void:
 	var ix := hp.x - _tw("Controls", 7) - 30 - _tw("Inventory", 7)
 	_key(Vector2(ix - 26, hp.y), "LB" if pad_active else "Tab")
 	_t(Vector2(ix, hp.y + 8), "Inventory", 7, C_MUTE)
-	if inv_open:
-		_draw_inventory(vp)
-
-	if not game_over and minimap_on:
-		_draw_minimap(vp)
+	if not game_over and not home and not inv_open:
+		_draw_hotbar(vp)
+	if not game_over and minimap_on and not inv_open:
+		_draw_minimap(vp)  # the inventory takes the right half, where the minimap sits
 	if not game_over:
 		_draw_quest(vp)
+	if inv_open:
+		_draw_inventory(vp)
 	if quest_fail and not paused and not game_over:
 		_draw_quest_fail(vp)
 	if paused and not game_over:
@@ -3100,63 +3192,191 @@ const WEAPONS := {
 }
 
 
+# The bag: ammo, shells, scrap and meds take slots in stacks; loot that doesn't fit stays in the cache.
+const BAG_SLOTS := 15
+const STACK := {"meds": 3, "ammo": 30, "shells": 12, "scrap": 25}
+const BAG_NAMES := {"meds": ["Meds", "+40 HP. Click or H to use."], "ammo": ["Pistol rounds", "Loose 9 mm rounds. Click to ready the pistol."],
+	"shells": ["Shotgun shells", "Buckshot. Click to ready the shotgun."], "scrap": ["Scrap", "Builds barricades, %d a piece. Click to build." % BARRICADE_COST]}
+
+
+const INV_COLS := 5
+
+
+# picking a card: a weapon equips it, meds heal, rounds or shells equip their gun, scrap starts building
+func _inv_use(id: String) -> void:
+	match id:
+		"meds":
+			if meds == 0 or hero.hp >= hero.max_hp:
+				sfx("dry", hero.wpos, -8.0)
+			_use_meds()
+		"ammo":
+			_equip("pistol")
+		"shells":
+			_equip("shotgun")
+		"scrap":
+			inv_open = false
+			place_mode = true
+		"":
+			pass
+		_:
+			if _equip(id):
+				inv_open = false
+
+
+func _bag_count(k: String) -> int:
+	match k:
+		"meds": return meds
+		"scrap": return scrap
+		"ammo": return hero.ammo_of("pistol")[1]
+		"shells": return hero.ammo_of("shotgun")[1] if hero.has_shotgun else 0
+	return 0
+
+
+# the bag's stacks in slot order, [kind, count]
+func _bag_stacks() -> Array:
+	var out: Array = []
+	for k in STACK:
+		var n := _bag_count(k)
+		while n > 0:
+			out.append([k, mini(n, STACK[k])])
+			n -= STACK[k]
+	return out
+
+
+# how many more of kind k fit: the empty slots plus room left in its last stack
+func _bag_room(k: String) -> int:
+	var n := _bag_count(k)
+	var used := _bag_stacks().size()
+	return maxi(0, BAG_SLOTS - used) * STACK[k] + (posmod(-n, STACK[k]) if n > 0 else 0)
+
+
 func _draw_inventory(vp: Vector2) -> void:
+	# a panel over the right half of the screen: Rook and his gear on top, the bag grid below
 	var c: Control = hud.ctl
-	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.55))
-	var W := 398.0
-	var H := 176.0
-	var o := ((vp - Vector2(W, H)) / 2.0).floor()
+	var W := floorf(vp.x / 2.0) - 8.0
+	var o := Vector2(vp.x - W - 8.0, 8.0)
+	var H := vp.y - 16.0
 	var m := c.get_local_mouse_position()
-	c.draw_style_box(_sb(Color(0.07, 0.08, 0.09, 0.97), C_EDGE, 4), Rect2(o, Vector2(W, H)))
+	var tip := ""
+	c.draw_style_box(_sb(Color(0.07, 0.08, 0.09, 1.0), C_EDGE, 4), Rect2(o, Vector2(W, H)))
 	c.draw_rect(Rect2(o + Vector2(1, 1), Vector2(W - 2, 2)), C_AMBER)
-	_t(o + Vector2(16, 24), "INVENTORY", 13, C_TEXT)
-	_t(o + Vector2(16, 24), "Pick a weapon to equip", 7, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 32)
+	_t(o + Vector2(14, 24), "INVENTORY", 13, C_TEXT)
+	_t(o + Vector2(14, 24), "paused", 7, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 28)
 	inv_cards.clear()
-	var i := 0
+	# Rook
+	var pr := Rect2(o.x + 14, o.y + 48, 96, 96)
+	c.draw_style_box(_sb(Color(0.11, 0.12, 0.13), C_EDGE, 3), pr)
+	var cm: Dictionary = char_meta
+	var cw := Vector2(cm.cell[0], cm.cell[1])
+	var f := int(time * 6.0) % int(cm.chars.hero.idle)
+	# just Rook, cut out of the idle cell around his feet anchor and blown up
+	var it: Texture2D = tex("res://assets/chars/hero_idle.png")
+	if portrait_box.size == Vector2.ZERO:  # Rook's own pixels in the first idle frame, so he sits in the middle
+		portrait_box = Rect2(it.get_image().get_region(Rect2i(Vector2i.ZERO, Vector2i(cw))).get_used_rect()).grow(1)
+	var src := Rect2(portrait_box.position + Vector2(f * cw.x, 0), portrait_box.size)
+	var dst := src.size * floorf((pr.size.y - 6.0) / src.size.y)  # biggest whole-pixel scale that fits
+	c.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST  # sharp pixels, no smearing
+	var at := (pr.get_center() - dst / 2.0 - Vector2(0, 4)).floor()
+	# soft ground shadow under his feet: stacked faint ovals fade out from the middle
+	var feet := Vector2(at.x + dst.x / 2.0, at.y + dst.y - 4.0)
+	for k in 4:
+		c.draw_set_transform(feet, 0.0, Vector2(1, 0.3))
+		c.draw_circle(Vector2.ZERO, dst.x * (0.6 - k * 0.12), Color(0, 0, 0, 0.18))
+	c.draw_set_transform(Vector2.ZERO)
+	c.draw_texture_rect_region(it, Rect2(at, dst), src)
+	_t(Vector2(pr.position.x, o.y + 42), "ROOK", 7, C_MUTE)
+	# gear: the three weapons
+	var gx := pr.end.x + 8
+	_t(Vector2(gx, o.y + 42), "GEAR", 7, C_MUTE)
 	for id in WEAPONS:
-		var r := Rect2(o + Vector2(16 + i * 124, 36), Vector2(118, 78))
+		var k: int = inv_cards.size()
+		var r := Rect2(gx, o.y + 48 + k * 32, o.x + W - 14 - gx, 28)
 		var locked: bool = id == "shotgun" and not hero.has_shotgun
 		var on: bool = hero.weapon == id
 		var bg := Color(0.25, 0.18, 0.05, 0.95) if on else (Color(0.16, 0.17, 0.18) if r.has_point(m) and not locked else Color(0.11, 0.12, 0.13))
 		c.draw_style_box(_sb(bg, C_AMBER if on else C_EDGE, 3), r)
-		_key(r.position + Vector2(6, 6), WEAPONS[id][2])
-		_t(r.position + Vector2(24, 15), WEAPONS[id][0], 8, C_AMBER if on else (C_MUTE if locked else C_TEXT))
-		if on:
-			_t(r.position + Vector2(0, 15), "EQUIPPED", 6, C_AMBER, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 6)
+		_key(r.position + Vector2(4, 7), WEAPONS[id][2])
 		if locked:
-			_t(r.position + Vector2(0, 44), "?", 16, C_TRACK.lightened(0.3), HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
-			_t(r.position + Vector2(6, 62), "Not found yet.", 6, C_MUTE)
-			_t(r.position + Vector2(6, 73), "Search buildings", 7, C_TEXT)
+			_t(r.position + Vector2(22, 18), "? Not found yet", 7, C_MUTE)
 		else:
-			_weapon_icon(id, r.position + Vector2(r.size.x / 2, 38))
-			_t(r.position + Vector2(6, 62), WEAPONS[id][1], 6, C_MUTE)
+			var w: int = WSPR[id][0].length()
+			_weapon_icon(id, r.position + Vector2(48, 14), minf(1.0, 48.0 / w))
+			_t(r.position + Vector2(78, 18), WEAPONS[id][0], 8, C_AMBER if on else C_TEXT)
 			var am: Array = hero.ammo_of(id) if id != "bat" else []
-			_t(r.position + Vector2(6, 73), ("Ammo %d / %d" % [am[0], am[1]]) if id != "bat" else "Hits hard, short reach", 7, C_TEXT)
+			_t(r.position + Vector2(0, 18), ("%d / %d" % [am[0], am[1]]) if id != "bat" else "melee", 7, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 6)
+		if r.has_point(m) or inv_sel == k:
+			tip = "%s: %s" % [WEAPONS[id][0], "not found yet, search buildings" if locked else WEAPONS[id][1]]
 		inv_cards.append({"id": id, "rect": r})
-		i += 1
-	# supplies
-	var sy := o.y + 122
-	var mr := Rect2(o.x + 16, sy, 180, 22)
-	c.draw_style_box(_sb(Color(0.16, 0.17, 0.18) if mr.has_point(m) else Color(0.11, 0.12, 0.13), C_EDGE, 3), mr)
-	_icon("meds", mr.position + Vector2(7, 7))
-	_t(mr.position + Vector2(20, 15), "Meds x%d" % meds, 8, C_TEXT)
-	_t(mr.position + Vector2(0, 15), "click: +40 HP", 6, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, mr.size.x - 6)
-	inv_cards.append({"id": "meds", "rect": mr})
+	# stats under the gear
+	var sy := pr.end.y + 4
+	_icon("meds", Vector2(gx, sy))
+	_t(Vector2(gx + 12, sy + 8), "%d / %d HP" % [int(hero.hp), int(hero.max_hp)], 7, C_TEXT)
+	_icon("kills", Vector2(gx + 90, sy))
+	_t(Vector2(gx + 102, sy + 8), "%d kills" % kills, 7, C_TEXT)
+	# the bag
+	var stacks := _bag_stacks()
+	var by := pr.end.y + 30
+	_t(Vector2(o.x + 14, by - 6), "BAG", 7, C_MUTE)
+	_t(Vector2(o.x + 14, by - 6), "%d / %d slots" % [stacks.size(), BAG_SLOTS], 7, C_RED if stacks.size() >= BAG_SLOTS else C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 28)
+	var cols := INV_COLS
+	var cs := floorf((W - 28 - (cols - 1) * 4) / cols)
+	for n in BAG_SLOTS:
+		var r := Rect2(o.x + 14 + (n % cols) * (cs + 4), by + (n / cols) * 34, cs, 30)
+		var hov := r.has_point(m)
+		c.draw_style_box(_sb(Color(0.16, 0.17, 0.18) if hov and n < stacks.size() else Color(0.11, 0.12, 0.13), C_EDGE, 3), r)
+		inv_cards.append({"id": stacks[n][0] if n < stacks.size() else "", "rect": r})
+		if n < stacks.size():
+			var kind: String = stacks[n][0]
+			c.draw_set_transform(r.get_center() - Vector2(8, 10), 0.0, Vector2(2, 2))
+			_icon(kind, Vector2.ZERO)
+			c.draw_set_transform(Vector2.ZERO)
+			_t(r.position + Vector2(0, 27), "%d" % stacks[n][1], 7, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 4)
+			if hov or inv_sel == 3 + n:
+				tip = "%s x%d: %s" % [BAG_NAMES[kind][0], _bag_count(kind), BAG_NAMES[kind][1]]
+		elif hov or inv_sel == 3 + n:
+			tip = "Empty slot."
 	# focus ring for D-pad / stick / arrow-key navigation
-	var fr: Rect2 = inv_cards[clampi(inv_sel, 0, 3)].rect.grow(2)
-	var fa := 0.6 + 0.4 * sin(time * 6.0)
-	c.draw_rect(fr, Color(0.35, 0.95, 0.85, fa), false, 1.0)
-	var sr := Rect2(o.x + 202, sy, 180, 22)
-	c.draw_style_box(_sb(Color(0.11, 0.12, 0.13), C_EDGE, 3), sr)
-	_icon("scrap", sr.position + Vector2(7, 7))
-	_t(sr.position + Vector2(20, 15), "Scrap x%d" % scrap, 8, C_TEXT)
-	_t(sr.position + Vector2(0, 15), "barricade: %d" % BARRICADE_COST, 6, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, sr.size.x - 6)
-	var fx := o.x + 16
-	fx += _key(Vector2(fx, o.y + H - 22), "1") + 2
-	fx += _key(Vector2(fx, o.y + H - 22), "2") + 2
-	fx += _key(Vector2(fx, o.y + H - 22), "3") + 4
-	_t(Vector2(fx, o.y + H - 14), "click, or D-pad + A", 7, C_MUTE)
-	_t(Vector2(o.x, o.y + H - 14), "Tab / B / Home close   paused", 7, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 16)
+	var fr: Rect2 = inv_cards[clampi(inv_sel, 0, inv_cards.size() - 1)].rect.grow(2)
+	c.draw_rect(fr, Color(0.35, 0.95, 0.85, 0.6 + 0.4 * sin(time * 6.0)), false, 1.0)
+	# what the hovered or focused thing is
+	var ty := by + ceilf(BAG_SLOTS / float(cols)) * 34 + 4
+	c.draw_style_box(_sb(Color(0.11, 0.12, 0.13), C_EDGE, 3), Rect2(o.x + 14, ty, W - 28, 20))
+	_t(Vector2(o.x + 20, ty + 13), tip if tip != "" else "Point at an item to see what it is.", 7, C_TEXT if tip != "" else C_MUTE)
+	var fx := o.x + 14
+	var fy := o.y + H - 22
+	fx += _key(Vector2(fx, fy), "1") + 2
+	fx += _key(Vector2(fx, fy), "2") + 2
+	fx += _key(Vector2(fx, fy), "3") + 4
+	_t(Vector2(fx, fy + 8), "or click / D-pad + A", 7, C_MUTE)
+	_t(Vector2(o.x, fy + 8), "Tab / B close", 7, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 14)
+
+
+# always-on quick bar, bottom centre: the three weapons and meds, so switching never needs the inventory
+func _draw_hotbar(vp: Vector2) -> void:
+	var c: Control = hud.ctl
+	var items := ["pistol", "shotgun", "bat", "meds"]
+	var sw := 46.0
+	var x0 := floorf((vp.x - items.size() * (sw + 3)) / 2.0)
+	for n in items.size():
+		var id: String = items[n]
+		var r := Rect2(x0 + n * (sw + 3), vp.y - 30, sw, 24)
+		var on: bool = hero.weapon == id
+		var locked: bool = id == "shotgun" and not hero.has_shotgun
+		c.draw_style_box(_sb(Color(0.25, 0.18, 0.05, 0.92) if on else Color(0.07, 0.08, 0.09, 0.85), C_AMBER if on else C_EDGE, 3), r)
+		_t(r.position + Vector2(3, 8), "H" if id == "meds" else str(n + 1), 6, C_AMBER if on else C_MUTE)
+		if id == "meds":
+			c.draw_set_transform(r.get_center() - Vector2(8, 8), 0.0, Vector2(2, 2))
+			_icon("meds", Vector2.ZERO)
+			c.draw_set_transform(Vector2.ZERO)
+			_t(r.position + Vector2(0, 22), "%d" % meds, 6, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, sw - 3)
+		elif locked:
+			_t(r.position + Vector2(0, 17), "?", 8, C_TRACK.lightened(0.3), HORIZONTAL_ALIGNMENT_CENTER, sw)
+		else:
+			var w: int = WSPR[id][0].length()
+			_weapon_icon(id, r.get_center() + Vector2(2, -1), minf(1.0, 36.0 / w))
+			if id != "bat":
+				var am: Array = hero.ammo_of(id)
+				_t(r.position + Vector2(0, 22), "%d" % (am[0] + am[1]), 6, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, sw - 3)
 
 
 # Weapon sprites, one character per pixel (drawn at 2x so they sit on the game's pixel grid).
@@ -3445,7 +3665,7 @@ func _input(e: InputEvent) -> void:
 		pad_active = true
 		if not pad_seen:
 			pad_seen = true
-			hero_selected = true  # controller players get lock-on by default; R3 toggles it
+			hero_selected = true  # controller players get lock-on too; R3 toggles it
 	elif e is InputEventMouseButton or e is InputEventKey or (e is InputEventMouseMotion and e.relative.length() > 3.0):
 		pad_active = false
 

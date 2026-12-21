@@ -215,7 +215,7 @@ func _aim_flash(delta: float) -> void:
 	var face_dir := Vector2.from_angle(PI / 4 + facing * PI / 4)
 	flash.rotation = lerp_angle(flash.rotation, main.iso(face_dir).angle(), minf(1.0, delta * 12.0))
 	# the beam starts at Rook's hand: chest height, a little out in front of the body
-	flash.position = Vector2(0, STANCE_HAND_Y[stance]) + Vector2.from_angle(flash.rotation) * HAND_REACH
+	flash.position = Vector2(0, STANCE_HAND_Y[stance] - sort_dy) + Vector2.from_angle(flash.rotation) * HAND_REACH
 
 
 func equip(w: String) -> void:

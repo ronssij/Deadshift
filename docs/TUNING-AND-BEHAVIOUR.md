@@ -18,7 +18,7 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 
 ### Day
 
-- The day lasts 8 minutes. 20 seconds before dusk a message warns that night is coming. The player can skip straight to night (N).
+- The day lasts 16 minutes. 20 seconds before dusk a message warns that night is coming. The player can skip straight to night (N).
 - Zombies trickle in one at a time somewhere on the map, never near Rook and never inside the base, until a cap is reached. By day they are mostly walkers, with some crawlers.
 - With nothing to chase, a zombie wanders: it picks a nearby open spot, shambles there, and picks another.
 - The flashlight doesn't work in daylight. It comes on only in the last 20 seconds of dusk and at night.
@@ -37,7 +37,7 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 - **Moving.** Click (or hold) to walk somewhere, or use WASD / the left stick. Clicking a supply spot walks to it. Walking is silent.
 - **Running.** Running is fast and loud: every half second it makes a noise that draws nearby zombies. Running always stands Rook up; if he started running from a crouch or a crawl, he drops back to a crouch when he stops.
 - **Stances.** Standing, crouched and crawling. Each step down is slower and harder to spot. While crouched or crawling, nothing Rook does is heard except gunfire. Attacking or reloading from a crawl brings him up to a crouch. Crawling, he faces all 8 directions, like walking.
-- **Aiming.** Holding fire aims the equipped gun; Rook slows to a walk while aiming or busy. Clicking Rook selects him: while selected he turns to face the nearest zombie and aims at it. With a controller, pushing the crosshair over a zombie locks onto it.
+- **Aiming.** Holding fire aims the equipped gun; Rook slows to a walk while aiming or busy. Rook starts selected, on keyboard and mouse as well as controller: while selected he turns to face the nearest zombie and aims at it. Clicking him (or R3) turns this off and on. With a controller, pushing the crosshair over a zombie locks onto it.
 - **Flashlight.** Off by default, toggled by the player, and only usable when it's dark. A zombie caught in the beam sees Rook from far away; others notice the glow from a little further than usual.
 - **Bike.** Rook can get on a bike next to him and ride much faster than he runs. Riding makes a little noise. Taking a hit knocks him off.
 - **Healing.** Using meds restores some health, if he has any and isn't at full health.
@@ -49,7 +49,8 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 - **Shotgun.** Found while searching. Fires a wide cone of pellets: devastating up close, weak far away. The loudest thing in the game.
 - **Bat.** Hits zombies in an arc in front of Rook. Barely makes a sound, never runs out. Also the quick-swing button with any weapon.
 - **Reloading** takes a moment and makes a small noise. Riot zombies take far less damage from bullets and pellets than from the bat.
-- Weapons are switched with 1 / 2 / 3, Y on the controller, or from the inventory.
+- Weapons are switched with 1 / 2 / 3, Y on the controller, or from the inventory. A quick bar at the bottom centre always shows the three weapons (1 / 2 / 3) and meds (H) with their counts. The inventory (Tab / LB) opens as a panel over the right half of the screen and pauses the game: Rook, his three weapons (click to equip), HP and kills, then the bag grid; pointing at anything says what it is. Every bag slot can be picked with a click or the D-pad + A: meds heal, pistol rounds ready the pistol, shells ready the shotgun, scrap closes the inventory and starts building. The minimap and quick bar hide while it is open.
+- The bag has 15 slots. Pistol rounds stack 30 to a slot, shotgun shells 12, scrap 25, meds 3. Searching a cache takes only what fits; the rest stays in the cache (it stays marked) for a later trip, and a BAG FULL message says so. Only the first search of a cache counts for quests. A found shotgun takes no bag slot.
 
 ### Searching supplies
 
@@ -105,7 +106,7 @@ The types:
 
 | Parameter | Value | Code |
 |---|---|---|
-| Day length | 480 s (8 min) | `main.gd` `DAY_LEN` |
+| Day length | 960 s (16 min) | `main.gd` `DAY_LEN` |
 | Night length | 240 s (4 min) | `main.gd` `NIGHT_LEN` |
 | Dusk warning | 20 s before night | `main.gd` `_process` |
 | A new run starts | morning of day 1 | `main.gd` |
@@ -240,7 +241,11 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 | Generator health | 500; the run ends when it reaches 0 | `main.gd` `CORE_MAX`, `damage_core` |
 | Barricade cost | 10 scrap | `main.gd` `BARRICADE_COST` |
 | Barricade health | 150 | `main.gd` `BARRICADE_HP` |
+| Drawing order by walls | next to a long thin prop (wall, fence, gate door; over 16 long, 6 or less thick) a character is drawn just behind it when on its far side and just in front when on its near side, so the end of a wall no longer draws over or under the wrong side | `main.gd` `sort_y`, `thin_props` |
+| Seen-through outline | when a prop drawn in front of Rook or a zombie covers any of 15 points over the body (3 across, 5 down), a tinted outline is drawn above it (Rook teal, zombies red) | `main.gd` `_occluded` |
+| Barricade placement | lamp posts, poles, trash, tires and crates (no side longer than 16) don't stop it; fences, walls and gate doors do; a blocked spot slides to the nearest free one up to 16 units away; the ghost shows where it will go, or turns red and says why (scrap, blocked, Rook in the way, barricade already there) | `main.gd` `_place_why`, `_free_spot`, `PLACE_CLUTTER`, `PLACE_SNAP` |
 | Barricade size | 40 × 9 units footprint, about 1 m tall (8 units; a jersey barrier) | `main.gd` `_barricade_rect`, `lookdev/index.html` `jersey` |
+| Walls and fences | corrugated walls and gate doors 20 units tall (about 2.5 m), chain-link fences 16 (about 2 m); they block movement, not sight | `lookdev/index.html` `wallSeg`, `gate`, `chain` |
 | Gate | 80-unit gateway in the north wall; its two doors stand open on the gateway's edges and block like walls | `main.gd` `GATE_DOORS` |
 
 ## Saving and settings
@@ -276,5 +281,5 @@ Rules in `scripts/quests.gd`; wiring and HUD in `main.gd` (`_quest_*`, `_draw_qu
 - Quest progress lives in `user://quests<slot>.json` and survives death. Death restarts the current quest at task 1 with the same targets; finished quests and points stay.
 - A run save also records which quest it was on, and its task and progress, so loading it puts the quest back there (only if that quest is still the current one). Nothing is saved while a failed task waits for an answer, and pause and inventory are closed then. Saves from before quests leave the quest as it is.
 - "Get back before dark" fails if Rook is outside the base at dusk; a "survive" task can fail at dawn. Then a prompt offers **Load last saved** (greyed out with no save) or **Restart quest** (the run carries on).
-- The HUD shows the quest, its task and progress, and the points under the survivor panel; the task's place (the marked place, the nearest spot still to search, or the base) gets a marker: on screen, a pulsing ring on the ground with a badge above it showing the task's icon (flag: go to, crate: search, skull: kill, scrap or meds: carry, shack: home, build or survive); off screen, the same badge sits on the screen edge with a notch toward the place and the distance under it (8 world units = 1 m, `M_UNITS`).
+- The HUD shows the quest, its task and progress, and the points under the survivor panel; the task's place (the marked place, the nearest spot still to search, the nearest unsearched cache for a carry task, or the base; kill tasks have no marker) gets a marker: on screen, a pulsing ring on the ground with a badge above it showing the task's icon (flag: go to, crate: search, skull: kill, scrap or meds: carry, shack: home, build or survive); off screen, the same badge sits on the screen edge with a notch toward the place and the distance under it (8 world units = 1 m, `M_UNITS`).
 - Minimap, top right under the clock: about 40% of the map (`MINI_SPAN` 0.4) centred on Rook, showing streets, the base outline, the quest's place (held on the minimap's edge when outside it), what the camera shows and Rook. **M** (keyboard) or **Share** (controller) shows and hides it; the choice is kept in the profile. Slot cards on the home page show the slot's points. Deleting a slot deletes its quests too.

@@ -84,5 +84,5 @@ Random places come from houses, gas stations, police and fire stations, pharmaci
 | Kill with | The killing blow is from that weapon (pistol, shotgun, bat; explosions count as "blast"). |
 | Carry | Rook is holding that much scrap or meds at once. |
 | Build | Each barricade Rook builds counts (not ones rebuilt from a save). |
-| Get back before dark | Rook is inside the base when night falls. Outside, the task fails. |
+| Get back before dark | Rook reaches the inside of the base before night falls; it finishes the moment he is in. Still outside at dusk, the task fails. |
 | Survive the night | Dawn comes. With "generator above half", the task fails if the generator ends the night below half (or, if it was already under half at dusk, below half of what it had). |

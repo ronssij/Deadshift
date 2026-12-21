@@ -167,6 +167,15 @@ func test_dusk_outside_fails() -> void:
 	check(fail == "fail" and ok in ["task", "quest"], "dusk_outside_fails", "%s / %s" % [fail, ok])
 
 
+func test_home_done_on_arrival() -> void:
+	var q := start("first_light")
+	while q.task().type != "home":
+		satisfy(q)
+	var out := q.event("tick", {"pos": Vector2(-999, -999), "in_base": false, "riding": false, "chased": false, "scrap": 0, "meds": 0})
+	var inn := q.event("tick", {"pos": Vector2(-999, -999), "in_base": true, "riding": false, "chased": false, "scrap": 0, "meds": 0})
+	check(out == "" and inn in ["task", "quest"], "home_done_on_arrival", "%s / %s" % [out, inn])
+
+
 func test_survive_core_half() -> void:
 	var q := start("hold_the_line")
 	while q.task().type != "survive":
