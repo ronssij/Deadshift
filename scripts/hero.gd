@@ -370,6 +370,7 @@ func stealth() -> float:
 func hurt(d: float) -> void:
 	if dead:
 		return
+	d *= main.df("dmg")
 	hp -= d
 	hurt_t = 0.3
 	if riding != null:

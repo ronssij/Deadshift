@@ -16,6 +16,16 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 - The town ends in a wall of drifting dust: the haze thickens over the last stretch of the map and is solid past its edge, so the map border and the dead ends of the roads never show. Rook and the dead can't walk out into it.
 - The game saves itself at every dawn. The player can also save from the pause menu at any time, and "Restart from last save" (with a confirmation) goes back to it.
 
+### Difficulty
+
+- Picking an empty slot on the home page asks how hard the game should be: **Easy**, **Normal** (chosen by default) or **Hard**. Back or Esc returns without starting.
+- The choice belongs to the slot and survives death and "Try again". The slot's card on the home page shows it.
+- **Switching.** The pause menu's Difficulty row changes it at any time (left/right, Enter or a click). Hits, senses, noise and the daytime crowd change at once; tonight's horde, the dead in the building Rook is in and caches already looked into stay as they were.
+- A quest pays at the easiest level it was played on, so switching up just before the end earns nothing extra; the pause menu says so. Flipping through the levels in the menu doesn't count, and restarting a quest or starting the next one clears it.
+- Normal is the plain game: every number in this file is the Normal one. Easy and Hard multiply some of them, listed under "Difficulty levels" below.
+- Easy has fewer dead that hit softer and notice Rook later, and more supplies. Hard is the opposite. Zombie health and speed, day length and the 21 quests are the same in every level.
+- Harder levels pay more quest points. Slots from before difficulty existed count as Normal; points they already had stay as they were.
+
 ### Day
 
 - Messages show at the top centre, between the stat panel and the clock, wrapped to fit; inside a building they sit under its name.
@@ -123,6 +133,21 @@ The types:
 | Dusk warning | 20 s before night | `main.gd` `_process` |
 | A new run starts | morning of day 1 | `main.gd` |
 | At dawn | supply spots restock, game autosaves | `main.gd` `_start_day` |
+
+## Difficulty levels
+
+Multipliers on the Normal numbers. Code: `main.gd` `DIFF`, read through `df()`; points in `quests.gd` `DIFF_POINTS`; saved as `diff` in the slot's quest file, with the current quest's paying level as `pay` (`quests.gd` `pays_at`).
+
+| What | Easy | Normal | Hard | Applies to |
+|---|---|---|---|---|
+| Damage from zombies (`dmg`) | ×0.6 | ×1 | ×1.4 | hits and bloater blasts on Rook, hits on barricades |
+| Damage to the generator (`core`) | ×0.6 | ×1 | ×1.3 | the generator keeps 500 health, each hit takes less or more |
+| Number of zombies (`count`) | ×0.7 | ×1 | ×1.3 | daytime cap (15 / 22 / 29), night horde (17 / 24 / 31 on night 1), the dead inside buildings |
+| Sight and hearing (`sense`) | ×0.8 | ×1 | ×1.2 | sight distance, close sight by day, waking indoors, every noise radius; not the flashlight beam, a scream's frenzy or the escape distance |
+| Supplies (`loot`) | ×1.4 | ×1 | ×0.7 | rounds, scrap, shells and the chance of meds; not the shotgun |
+| Quest points | ×1 | ×1.5 | ×2 | easy quest 10 / 15 / 20, medium 25 / 38 / 50, hard 50 / 75 / 100 |
+
+These are first guesses and haven't been playtested yet.
 
 ## Rook (the hero)
 
@@ -280,7 +305,7 @@ Rules in `scripts/quests.gd`; wiring and HUD in `main.gd` (`_quest_*`, `_draw_qu
 |---|---|---|
 | Quests per slot | 21, dealt in random order; First light always first | `Quests.QUESTS`, `deal` |
 | Tasks per quest | easy 5, medium 6, hard 7 (written tasks plus random pool tasks) | `QUESTS`, `POOL` |
-| Points | easy 10, medium 25, hard 50 (a score only for now) | `Quests.POINTS` |
+| Points | easy 10, medium 25, hard 50, times the slot's difficulty (×1, ×1.5, ×2); a score only for now | `Quests.POINTS`, `DIFF_POINTS` |
 | Dusk (for "at dusk" tasks) | the last 180 s of daylight, and all night | `DUSK_LEN` |
 | Same place | supply spots of one kind within 200 units count as one place for "go to every" | `Quests.SAME_PLACE` |
 | Reach radius | 40 world units from the marked supply spot | `Quests.REACH` |
@@ -300,4 +325,4 @@ Rules in `scripts/quests.gd`; wiring and HUD in `main.gd` (`_quest_*`, `_draw_qu
 - A run save also records which quest it was on, and its task and progress, so loading it puts the quest back there (only if that quest is still the current one). Nothing is saved while a failed task waits for an answer, and pause and inventory are closed then. Saves from before quests leave the quest as it is.
 - "Get back before dark" fails if Rook is outside the base at dusk; a "survive" task can fail at dawn. Then a prompt offers **Load last saved** (greyed out with no save) or **Restart quest** (the run carries on).
 - The HUD shows the quest, its task and progress, and the points under the survivor panel; the task's place (the marked place, the nearest spot still to search, the nearest unsearched cache for a carry task, or the base; kill tasks have no marker) gets a marker: on screen, a pulsing ring on the ground with a badge above it showing the task's icon (flag: go to, crate: search, skull: kill, scrap or meds: carry, shack: home, build or survive); off screen, the same badge sits on the screen edge with a notch toward the place and the distance under it (8 world units = 1 m, `M_UNITS`).
-- Minimap, top right under the clock: about 40% of the map (`MINI_SPAN` 0.4) centred on Rook, showing streets, the base outline, the quest's place (held on the minimap's edge when outside it), what the camera shows and Rook. **M** (keyboard) or **Share** (controller) shows and hides it; the choice is kept in the profile. Slot cards on the home page show the slot's points. Deleting a slot deletes its quests too.
+- Minimap, top right under the clock: about 40% of the map (`MINI_SPAN` 0.4) centred on Rook, showing streets, the base outline, the quest's place (held on the minimap's edge when outside it), what the camera shows and Rook. **M** (keyboard) or **Share** (controller) shows and hides it; the choice is kept in the profile. Slot cards on the home page show the slot's difficulty and points. Deleting a slot deletes its quests too.

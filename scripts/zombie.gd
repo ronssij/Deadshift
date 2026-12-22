@@ -153,7 +153,7 @@ func _choose_target() -> void:
 	var aggro := 400.0 if frenzy > 0.0 else (170.0 if main.is_night else 80.0)
 	if frenzy <= 0.0:
 		# crouching and crawling keep Rook unseen from further away; by day a zombie close by still spots him
-		aggro = aggro * h.stealth() if main.is_night else maxf(aggro * h.stealth(), DAY_SIGHT)
+		aggro = (aggro * h.stealth() if main.is_night else maxf(aggro * h.stealth(), DAY_SIGHT)) * main.df("sense")
 	var beam := false
 	if not h.dead and h.light_shown():
 		# a lit flashlight gives Rook away: a zombie caught in the beam sees him from far, others see the glow
@@ -164,7 +164,7 @@ func _choose_target() -> void:
 		else:
 			aggro *= 1.15
 	if indoor and frenzy <= 0.0:
-		aggro = 300.0 if beam else 34.0 * h.stealth()  # in the dark they only notice him right up close
+		aggro = 300.0 if beam else 34.0 * h.stealth() * main.df("sense")  # in the dark they only notice him right up close
 	var dist: float = wpos.distance_to(h.wpos)
 	if not h.dead and dist < aggro and not main.hugging:  # against a building wall he can't be seen
 		if indoor and not chasing:
@@ -226,7 +226,7 @@ func _deal_damage() -> void:
 		else:
 			main.damage_core(t.dmg)
 	elif target is Dictionary:
-		main.damage_barricade(target, t.dmg * 1.5)
+		main.damage_barricade(target, t.dmg * 1.5 * main.df("dmg"))
 
 
 func _steer(goal: Vector2) -> Vector2:

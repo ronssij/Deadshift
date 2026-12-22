@@ -4,6 +4,7 @@ extends RefCounted
 # Pure logic, no nodes: main.gd feeds it events and draws it. Tests: tests/test_quests.gd.
 
 const POINTS := {"easy": 10, "medium": 25, "hard": 50}
+const DIFF_POINTS := {"easy": 1.0, "normal": 1.5, "hard": 2.0}  # what the slot's difficulty multiplies them by
 const REACH := 40.0  # how close Rook must get to a place's supply spot to count as there
 
 # Each quest: a written backbone. {"pool": true} slots are filled from POOL at the quest's level.
@@ -186,6 +187,7 @@ const KIND_NAME := {"": "house", "civic": "city hall", "jail": "jail", "police":
 var order: Array = []  # quest ids in the dealt order
 var done := 0
 var points := 0
+var diff := "normal"  # the slot's difficulty (main.gd DIFF), picked when the slot starts, changed from the pause menu
 var seed_val := 0  # the deal's seed, so rolls after a restart can be reproduced
 var cur: Dictionary = {}  # {"id","name","level","tasks","step","prog","spoiled","seen"}; seen: what "each"/"every" tasks have ticked off
 
@@ -365,6 +367,17 @@ static func task_text(t: Dictionary) -> String:
 	return t.type
 
 
+func reward(level: String) -> int:
+	return roundi(POINTS[level] * DIFF_POINTS[pays_at()])
+
+
+# A quest pays at the easiest level it was played on ("pay", noted by every event), so switching up just before
+# the end earns nothing extra. Flipping through the levels in the pause menu doesn't count.
+func pays_at() -> String:
+	var was: String = cur.get("pay", diff)
+	return diff if DIFF_POINTS[diff] < DIFF_POINTS[was] else was
+
+
 func task() -> Dictionary:
 	if cur.is_empty():
 		return {}
@@ -382,6 +395,7 @@ func restart_quest() -> void:
 	cur.prog = 0
 	cur.spoiled = false
 	cur.seen = []
+	cur.erase("pay")
 
 
 # What a "one of each" task still needs.
@@ -409,7 +423,7 @@ func _advance() -> String:
 	cur.seen = []
 	if cur.step < cur.tasks.size():
 		return "task"
-	points += POINTS[cur.level]
+	points += reward(cur.level)
 	done += 1
 	cur = {}
 	return "quest"
@@ -424,6 +438,7 @@ func event(kind: String, d: Dictionary) -> String:
 	var t := task()
 	if t.is_empty():
 		return ""
+	cur["pay"] = pays_at()
 	if kind == "dusk":  # kept whatever the task is: "survive" may only come up later that night
 		cur.core_dusk = float(d.get("core_frac", 1.0))
 	match [kind, t.type]:
@@ -498,7 +513,7 @@ func to_dict() -> Dictionary:
 				t.pos = [t.pos.x, t.pos.y]
 			if t.has("spots"):
 				t.spots = t.spots.map(func(p): return [p.x, p.y])
-	return {"order": order, "done": done, "points": points, "seed": seed_val, "cur": c}
+	return {"order": order, "done": done, "points": points, "diff": diff, "seed": seed_val, "cur": c}
 
 
 static func from_dict(d: Dictionary) -> Quests:
@@ -506,6 +521,8 @@ static func from_dict(d: Dictionary) -> Quests:
 	q.order = Array(d.get("order", []))
 	q.done = int(d.get("done", 0))
 	q.points = int(d.get("points", 0))
+	if DIFF_POINTS.has(d.get("diff")):  # slots from before difficulty existed stay on normal
+		q.diff = d.diff
 	q.seed_val = int(d.get("seed", 0))
 	if not q.order.is_empty():  # a slot from before some quests existed: they join the end, in this slot's own order
 		var rng := RandomNumberGenerator.new()

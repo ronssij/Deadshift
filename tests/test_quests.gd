@@ -175,7 +175,7 @@ func test_progress_only_current() -> void:
 func test_quest_completes_with_points() -> void:
 	var q := start("first_light")
 	var res := finish_quest(q)
-	check(res == "quest" and q.points == 10 and q.done == 1, "quest_completes_with_points", "res=%s points=%d done=%d" % [res, q.points, q.done])
+	check(res == "quest" and q.points == 15 and q.done == 1, "quest_completes_with_points", "res=%s points=%d done=%d" % [res, q.points, q.done])
 
 
 func test_dusk_outside_fails() -> void:
@@ -268,7 +268,7 @@ func test_all_quests_can_finish() -> void:
 			break
 		q.start_next(world, r)
 	# 5 easy, 9 medium, 7 hard
-	check(stuck == "" and q.all_done() and q.points == 5 * 10 + 9 * 25 + 7 * 50, "all_quests_can_finish", "%s done=%d points=%d" % [stuck, q.done, q.points])
+	check(stuck == "" and q.all_done() and q.points == 5 * 15 + 9 * 38 + 7 * 75, "all_quests_can_finish", "%s done=%d points=%d" % [stuck, q.done, q.points])
 
 
 # Play a quest up to its first task of this type.
@@ -389,3 +389,42 @@ func test_kill_counts_by_type() -> void:
 		var t := q.roll_task(tpl, world, r)
 		worst[t.zombie] = maxi(worst.get(t.zombie, 0), t.n)
 	check(worst.get("bloater", 0) <= 2 and worst.get("runner", 0) <= 4 and worst.get("walker", 0) >= 6, "kill_counts_by_type", str(worst))
+
+
+func test_difficulty_pays_and_saves() -> void:
+	var got := {}
+	for m in ["easy", "normal", "hard"]:
+		var q := start("first_light")
+		q.diff = m
+		q.points = 0
+		while q.cur.size() > 0:
+			satisfy(q)
+		got[m] = q.points
+		check(Q.from_dict(JSON.parse_string(JSON.stringify(q.to_dict()))).diff == m, "difficulty_saved_" + m)
+	check(got == {"easy": 10, "normal": 15, "hard": 20}, "difficulty_scales_points", str(got))
+	check(Q.from_dict({}).diff == "normal" and Q.from_dict({"diff": "??"}).diff == "normal", "old_slot_is_normal")
+
+
+func test_switching_difficulty_pays_the_easiest() -> void:
+	# playing on easy and flipping to hard at the last second must not pay hard's points
+	var idle := func(x: Q) -> void: x.event("search", {"kind": "nowhere"})
+	var q := start("first_light")
+	idle.call(q)
+	q.diff = "easy"  # only passing through in the menu
+	q.diff = "hard"
+	check(q.reward("easy") == 15, "menu_flip_costs_nothing", str(q.reward("easy")))
+	q.diff = "easy"
+	idle.call(q)
+	q.diff = "hard"
+	q = Q.from_dict(JSON.parse_string(JSON.stringify(q.to_dict())))
+	check(q.diff == "hard" and q.reward("easy") == 10, "lowest_remembered_after_save", "%s %d" % [q.diff, q.reward("easy")])
+	while q.cur.size() > 0:
+		satisfy(q)
+	check(q.points == 10, "quest_pays_lowest_played", str(q.points))
+	q.start_next(world, rng())
+	check(q.reward("easy") == 20, "next_quest_pays_new_level", str(q.reward("easy")))
+	q.diff = "easy"
+	idle.call(q)
+	q.diff = "hard"
+	q.restart_quest()
+	check(q.reward("easy") == 20, "restarted_quest_pays_new_level", str(q.reward("easy")))

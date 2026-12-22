@@ -10,6 +10,14 @@ const GATE_DOORS := [Vector2(111.5, 360), Vector2(188.5, 360)]  # base gate door
 const BASE_OFS := Vector2(810, 480)  # the base sits in the block beside the city-centre crossroads (lookdev BASE_OFS)
 const CORE := Vector2(252, 500) + BASE_OFS
 const CORE_MAX := 500.0
+# Difficulty, picked when a slot starts and switched from the pause menu (quests.diff). Normal is the plain game; the others multiply:
+# dmg: hits on Rook and barricades; core: hits on the generator; count: zombies by day, at night and in buildings;
+# sense: how far they see and hear; loot: rounds, scrap, shells and the chance of meds
+const DIFF := {
+	"easy": {"dmg": 0.6, "core": 0.6, "count": 0.7, "sense": 0.8, "loot": 1.4},
+	"normal": {"dmg": 1.0, "core": 1.0, "count": 1.0, "sense": 1.0, "loot": 1.0},
+	"hard": {"dmg": 1.4, "core": 1.3, "count": 1.3, "sense": 1.2, "loot": 0.7}}
+const DIFF_TEXT := {"easy": "Fewer, weaker dead. More supplies.", "normal": "The game as it's meant to be.", "hard": "More dead, sharper senses, less to find."}
 const CORE_APPROACH := Vector2(236, 486) + BASE_OFS
 const DAY_LEN := 960.0  # 16 min
 const NIGHT_LEN := 240.0  # 4 min
@@ -669,6 +677,8 @@ func _home_delete_request() -> void:
 		home_sel = 1  # "No" first
 const PROFILE_PATH := "user://profile.cfg"
 var home := false
+var home_new := 0  # empty slot waiting for its difficulty, 0 = none
+var new_diff := "normal"
 var home_sel := 0
 var home_edit := false  # typing the name
 var home_edit_ms := 0
@@ -713,7 +723,7 @@ var pause_note_ms := 0
 
 
 func _pause_items() -> Array:
-	return ["yes", "no"] if pause_confirm else ["resume", "save", "restart", "settings", "title"]
+	return ["yes", "no"] if pause_confirm else ["resume", "save", "diff", "restart", "settings", "title"]
 
 
 func _pause_tick() -> void:
@@ -742,7 +752,14 @@ func _pause_tick() -> void:
 		_music_row_input(Rect2())
 	if pick == "music":
 		_set_music(music_level if music_level > 0 else 5, not music_on or music_level == 0)
+	if not pause_confirm and items[pause_sel] == "diff":
+		if Input.is_action_just_pressed("nav_left"):
+			_cycle_diff(-1)
+		if Input.is_action_just_pressed("nav_right"):
+			_cycle_diff(1)
 	match pick:
+		"diff":
+			_cycle_diff(1)
 		"resume":
 			paused = false
 		"save":
@@ -767,9 +784,22 @@ func _pause_tick() -> void:
 			get_tree().reload_current_scene()
 		"no":
 			pause_confirm = false
-			pause_sel = 2
+			pause_sel = _pause_items().find("restart")
 	if k != (1 if pause_confirm else 0):
 		pause_rows.clear()
+
+
+func _cycle_diff(by: int) -> void:
+	var ks := DIFF.keys()
+	quests.diff = ks[posmod(ks.find(quests.diff) + by, ks.size())]
+	_quest_save()
+
+
+# the line under the pause menu's Difficulty label
+func _diff_note() -> String:
+	if quests.pays_at() != quests.diff:
+		return "This quest pays %s. The next pays %s." % [quests.pays_at().capitalize(), quests.diff.capitalize()]
+	return DIFF_TEXT[quests.diff]
 
 
 func _draw_pause(vp: Vector2) -> void:
@@ -792,11 +822,11 @@ func _draw_pause(vp: Vector2) -> void:
 			_t(b.position + Vector2(0, 15), ["YES, RESTART", "NO"][i], 8, C_TEXT if sel else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, b.size.x)
 			pause_rows.append([b, items[i]])
 		return
-	var y := vp.y / 2.0 - 70
+	var y := vp.y / 2.0 - 90
 	_t(Vector2(0, y), "PAUSED", 14, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 	for i in items.size():
 		var it: String = items[i]
-		var r := Rect2((vp.x - W) / 2.0, y + 14 + i * 26, W, 22)
+		var r := Rect2((vp.x - W) / 2.0, y + 14 + i * 26 + (14 if i > items.find("diff") else 0), W, 36 if it == "diff" else 22)
 		var sel := i == pause_sel
 		var off := it == "restart" and save_info == null
 		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if sel else C_PANEL, C_AMBER if sel else C_EDGE, 3), r)
@@ -804,23 +834,28 @@ func _draw_pause(vp: Vector2) -> void:
 			_draw_music_row(r.grow_individual(0, 1, 0, 0), sel)
 			pause_rows.append([r, it])
 			continue
-		var txt: String = {"resume": "RESUME", "save": "SAVE GAME", "restart": "RESTART FROM LAST SAVE", "settings": "SETTINGS", "title": "MAIN MENU"}[it]
+		var txt: String = {"resume": "RESUME", "save": "SAVE GAME", "diff": "DIFFICULTY", "restart": "RESTART FROM LAST SAVE", "settings": "SETTINGS", "title": "MAIN MENU"}[it]
 		_t(r.position + Vector2(10, 15), txt, 8, C_MUTE if off else (C_AMBER if sel else C_TEXT))
 		var sub := ""
 		if it == "restart":
 			sub = "no save yet" if off else _saved_when(save_info)
 		elif it == "title":
 			sub = "saves first"
+		elif it == "diff":
+			sub = "<  %s  >" % quests.diff.to_upper()
+			_t(r.position + Vector2(10, 28), _diff_note(), 7, C_TEXT if sel else C_MUTE)
 		_t(r.position + Vector2(0, 14), sub, 6, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 10)
 		pause_rows.append([r, it])
 	if pause_note != "" and Time.get_ticks_msec() - pause_note_ms < 2500:
-		_t(Vector2(0, y + 14 + items.size() * 26 + 10), pause_note, 7, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+		_t(Vector2(0, y + 28 + items.size() * 26 + 10), pause_note, 7, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 	_t(Vector2(0, vp.y - 14), ("D-pad move   A select   + / B resume" if pad_active else "Arrows / mouse move   Enter / click select   Esc resume"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 
 
 func _home_items() -> Array:
 	if home_del > 0:
 		return ["del_yes", "del_no"]
+	if home_new > 0:
+		return ["diff_easy", "diff_normal", "diff_hard", "diff_back"]
 	var a := []
 	for i in range(1, SLOTS + 1):
 		a.append("slot%d" % i)
@@ -836,10 +871,18 @@ func _home_tick() -> void:
 		return
 	if Time.get_ticks_msec() - home_edit_ms < 200:
 		return
-	if Input.is_action_just_pressed("nav_down"):
-		home_sel = (home_sel + 1) % items.size()
-	if Input.is_action_just_pressed("nav_up"):
-		home_sel = (home_sel - 1 + items.size()) % items.size()
+	if home_new > 0:  # the cards sit side by side with Back under them
+		if home_sel < 3 and Input.is_action_just_pressed("nav_right"):
+			home_sel = (home_sel + 1) % 3
+		if home_sel < 3 and Input.is_action_just_pressed("nav_left"):
+			home_sel = (home_sel + 2) % 3
+		if Input.is_action_just_pressed("nav_down") or Input.is_action_just_pressed("nav_up"):
+			home_sel = 3 if home_sel < 3 else 1
+	else:
+		if Input.is_action_just_pressed("nav_down"):
+			home_sel = (home_sel + 1) % items.size()
+		if Input.is_action_just_pressed("nav_up"):
+			home_sel = (home_sel - 1 + items.size()) % items.size()
 	var m: Vector2 = hud.ctl.get_local_mouse_position()
 	var pick := ""
 	for r in home_rows:
@@ -859,16 +902,19 @@ func _home_tick() -> void:
 	if pick == "music":
 		_set_music(music_level if music_level > 0 else 5, not music_on or music_level == 0)
 	if pick.begins_with("slot"):
-		slot = int(pick.right(1))
-		Engine.set_meta("ds_slot", slot)
-		save_info = slots[slot - 1]
-		home = false
-		_stop_music()
-		_quest_begin()
-		if save_info != null:
-			load_game(true)
-		else:
-			show_msg("Day 1. Scavenge the town, then get back to the base before dark.")
+		var i := int(pick.right(1))
+		if slots[i - 1] == null and _slot_quests(i).is_empty():  # a brand new slot: pick its difficulty first
+			home_new = i
+			home_sel = 1
+			return
+		_start_slot(i)
+	elif pick == "diff_back":
+		_diff_back()
+	elif pick.begins_with("diff_"):
+		new_diff = pick.trim_prefix("diff_")
+		var i := home_new
+		home_new = 0
+		_start_slot(i)
 	match pick:
 		"del_yes":
 			DirAccess.remove_absolute(_slot_path(home_del))
@@ -886,6 +932,24 @@ func _home_tick() -> void:
 			kb_sel = Vector2i.ZERO
 		"quit":
 			get_tree().quit()
+
+
+func _diff_back() -> void:
+	home_sel = home_new - 1
+	home_new = 0
+
+
+func _start_slot(i: int) -> void:
+	slot = i
+	Engine.set_meta("ds_slot", slot)
+	save_info = slots[slot - 1]
+	home = false
+	_stop_music()
+	_quest_begin()
+	if save_info != null:
+		load_game(true)
+	else:
+		show_msg("Day 1. Scavenge the town, then get back to the base before dark.")
 
 
 # on-screen keyboard for naming with a controller: D-pad moves, A types, DEL deletes, + or DONE keeps it, B backs out
@@ -1286,6 +1350,43 @@ func _draw_home(vp: Vector2) -> void:
 			home_rows.append([b, items[i]])
 		_t(Vector2(0, vp.y - 14), ("D-pad move   A select   B back" if pad_active else "Arrows / mouse move   Enter / click select   Esc back"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 		return
+	if home_new > 0:
+		# three cards side by side; what the level pays is the biggest thing on each
+		var CW := 112.0
+		var cr := Rect2(((vp.x - CW * 3 - 36) / 2.0), y, CW * 3 + 36, 190)
+		c.draw_style_box(_sb(C_PANEL, C_AMBER), cr)
+		_t(cr.position + Vector2(0, 17), "SLOT %d: CHOOSE YOUR DIFFICULTY" % home_new, 8, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, cr.size.x)
+		_t(cr.position + Vector2(0, 30), "You can change it later from the pause menu.", 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, cr.size.x)
+		for i in 3:
+			var k: String = items[i].trim_prefix("diff_")
+			var hue: Color = [Color(0.45, 0.8, 0.55), C_AMBER, C_RED.lightened(0.15)][i]
+			var s2 := i == home_sel
+			var b := Rect2(cr.position + Vector2(12 + i * (CW + 6), 40), Vector2(CW, 118))
+			c.draw_style_box(_sb(Color(hue.darkened(0.78), 0.95) if s2 else C_PANEL, hue if s2 else C_EDGE, 3), b)
+			_t(b.position + Vector2(0, 15), k.to_upper(), 8, hue if s2 else C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, CW)
+			for n in i + 1:
+				_icon("kills", b.position + Vector2(CW / 2.0 - 4 + (n - i / 2.0) * 12.0, 21))
+			var pay := "x%s" % str(Quests.DIFF_POINTS[k]).trim_suffix(".0")
+			var grow := 2.0 + (0.12 * sin((Time.get_ticks_msec() / 1000.0) * 4.0) if s2 else 0.0)
+			var pw := ui_font.get_string_size(pay, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+			for sh in [[Vector2(2, 2), Color(0, 0, 0, 0.8)], [Vector2.ZERO, hue if s2 else hue.darkened(0.25)]]:
+				c.draw_set_transform(b.position + Vector2(CW / 2.0, 60) + sh[0], 0.0, Vector2(grow, grow))
+				c.draw_string(ui_font, Vector2(-pw / 2.0, 0), pay, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, sh[1])
+			c.draw_set_transform(Vector2.ZERO)
+			_t(b.position + Vector2(0, 73), "QUEST POINTS", 7, C_TEXT if s2 else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, CW)
+			c.draw_rect(Rect2(b.position + Vector2(12, 79), Vector2(CW - 24, 1)), C_EDGE)
+			var ln := _wrap(DIFF_TEXT[k], 7, CW - 12)
+			for n in ln.size():
+				_t(b.position + Vector2(0, 90 + n * 11), ln[n], 7, C_TEXT if s2 else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, CW)
+			home_rows.append([b, items[i]])
+		var bb := Rect2(cr.position + Vector2(cr.size.x / 2.0 - 40, 165), Vector2(80, 17))
+		var bs := home_sel == 3
+		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if bs else C_PANEL, C_AMBER if bs else C_EDGE, 3), bb)
+		_t(bb.position + Vector2(0, 12), "BACK", 8, C_TEXT if bs else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, bb.size.x)
+		home_rows.append([bb, items[3]])
+		_t(Vector2(0, vp.y - 14), ("D-pad move   A select   B back" if pad_active else "Arrows / mouse move   Enter / click select   Esc back"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+		return
+	W = 300.0  # room for a long name, the day, the difficulty and the points
 	for i in items.size():
 		var it: String = items[i]
 		var r := Rect2((vp.x - W) / 2.0, y + i * 22, W, 19)
@@ -1301,9 +1402,11 @@ func _draw_home(vp: Vector2) -> void:
 			var d = slots[int(it.right(1)) - 1]
 			txt = ("SLOT %s  " % it.right(1)) + ("CONTINUE" if d != null else "NEW GAME")
 			sub = "%s  Day %d" % [str(d.get("name", "")), int(d.day)] if d != null else "empty"
-			var pts := _slot_points(int(it.right(1)))
-			if pts > 0:
-				sub += "  %d pts" % pts
+			var qd := _slot_quests(int(it.right(1)))
+			if d != null or not qd.is_empty():
+				sub += "  " + str(qd.get("diff", "normal")).capitalize()
+			if int(qd.get("points", 0)) > 0:
+				sub += "  %d pts" % int(qd.points)
 		elif it == "name":
 			txt = "NAME  " + ("" if home_edit else player_name)
 			if home_edit and not home_kb:
@@ -2018,7 +2121,7 @@ func _process(delta: float) -> void:
 				spawn_zombie(sp + Vector2(randf_range(-20, 20), randf_range(-20, 20)), _pick_type(), true)
 	else:
 		spawn_cd -= delta
-		if _alive_count() < 22 and spawn_cd <= 0.0:
+		if _alive_count() < roundi(22 * df("count")) and spawn_cd <= 0.0:
 			spawn_cd = 2.0
 			spawn_zombie(_spawn_point_day(), "walker" if randf() < 0.8 else "crawler")
 
@@ -2070,6 +2173,10 @@ func _separate() -> void:
 				a.wpos = hero.wpos + dh.normalized() * mh
 
 
+func df(k: String) -> float:
+	return DIFF[quests.diff][k]
+
+
 func _alive_count() -> int:
 	return zombies.filter(func(z): return not z.dead).size()
 
@@ -2077,7 +2184,7 @@ func _alive_count() -> int:
 func _start_night() -> void:
 	is_night = true
 	phase_t = 0.0
-	spawn_total = 24 + 14 * (day - 1)
+	spawn_total = roundi((24 + 14 * (day - 1)) * df("count"))
 	spawn_left = spawn_total
 	spawn_cd = 2.0
 	show_msg("Night %d. They're coming. Hold the base." % day)
@@ -2192,6 +2299,7 @@ func noise(p: Vector2, r: float, gunfire := false) -> void:
 	# Crouched or crawling, Rook's noises go unheard; only gunfire still carries.
 	if hero.stance != 0 and not gunfire:
 		return
+	r *= df("sense")
 	for z in zombies:
 		if z.dead or z.wpos.distance_to(p) >= r or z.target is Dictionary:
 			continue
@@ -2253,7 +2361,7 @@ func blood(p: Vector2, n: int) -> void:
 
 
 func damage_core(d: float) -> void:
-	core_hp -= d
+	core_hp -= d * df("core")
 	if core_hp <= 0.0:
 		core_hp = 0.0
 		end_game("The generator is destroyed. The base has fallen.")
@@ -2330,6 +2438,7 @@ func _quest_begin() -> void:
 		var rng := RandomNumberGenerator.new()
 		rng.seed = randi()
 		quests.deal(rng)
+		quests.diff = new_diff
 		_quest_next()
 	elif quests.cur.is_empty() and not quests.all_done():
 		_quest_next()
@@ -2341,21 +2450,22 @@ func _quest_event(kind: String, d: Dictionary) -> void:
 		return
 	var qname: String = quests.cur.name
 	var level: String = quests.cur.level
+	var pays := quests.reward(level)
 	match quests.event(kind, d):
 		"task":
 			show_msg("Task done. Next: %s." % quests.task().text)
 			_quest_save()
 		"quest":
 			_quest_next(false)
-			_celebrate(qname, level)
+			_celebrate(qname, level, pays)
 			_quest_save()
 		"fail":
 			quest_fail = true
 
 
-func _slot_points(i: int) -> int:
+func _slot_quests(i: int) -> Dictionary:
 	var d = JSON.parse_string(FileAccess.get_file_as_string(_quest_path(i))) if FileAccess.file_exists(_quest_path(i)) else null
-	return int(d.get("points", 0)) if d is Dictionary else 0
+	return d if d is Dictionary else {}
 
 
 var quest_fail_sel := 0
@@ -2639,12 +2749,13 @@ func loot_items(l: Dictionary) -> Dictionary:
 		var am := 2 if k in ["police", "jail", "gun"] else 1
 		var sc := 2 if k in ["gas", "garage", "hardware"] else 1
 		var md := 0.95 if k == "hospital" else (0.8 if k in ["pharmacy", "fire"] else 0.3)
-		var it := {"ammo": randi_range(6, 18) * am, "scrap": randi_range(5, 15) * sc, "meds": 1 if randf() < md else 0, "shells": 0, "shotgun": false}
+		var lt := df("loot")
+		var it := {"ammo": roundi(randi_range(6, 18) * am * lt), "scrap": roundi(randi_range(5, 15) * sc * lt), "meds": 1 if randf() < md * lt else 0, "shells": 0, "shotgun": false}
 		# the shotgun turns up in roughly one search in five (guaranteed by the 7th); after that, shells do
 		if not hero.has_shotgun and (randf() < 0.2 or searches_done >= 6):
 			it.shotgun = true
 		elif hero.has_shotgun and randf() < (0.9 if am == 2 else 0.5):
-			it.shells = randi_range(2, 6)
+			it.shells = roundi(randi_range(2, 6) * lt)
 		l["items"] = it
 	return l.items
 
@@ -3457,8 +3568,8 @@ const CONFETTI := [Color(0.95, 0.72, 0.25), Color(0.9, 0.35, 0.25), Color(0.45, 
 var cheer := {}  # {"t","name","pts","praise","next"} while it plays
 
 
-func _celebrate(qname: String, level: String) -> void:
-	cheer = {"t": 0.0, "name": qname, "pts": Quests.POINTS[level], "praise": PRAISE[level].pick_random() % player_name.strip_edges(),
+func _celebrate(qname: String, level: String, pts: int) -> void:
+	cheer = {"t": 0.0, "name": qname, "pts": pts, "praise": PRAISE[level].pick_random() % player_name.strip_edges(),
 		"next": "Every quest is done. This town is yours." if quests.cur.is_empty() else "Next quest: %s" % quests.cur.name}
 	sfx("quest", hero.wpos, -3.0)
 	if pad_active:
@@ -4036,11 +4147,13 @@ func _input(e: InputEvent) -> void:
 	if home_edit:
 		_name_input(e)
 		return
-	if home and not intro and home_del == 0 and e.is_pressed() and not e.is_echo() and ((e is InputEventKey and e.keycode in [KEY_DELETE, KEY_BACKSPACE]) or (e is InputEventJoypadButton and e.button_index == JOY_BUTTON_X)):
+	if home and not intro and home_del == 0 and home_new == 0 and e.is_pressed() and not e.is_echo() and ((e is InputEventKey and e.keycode in [KEY_DELETE, KEY_BACKSPACE]) or (e is InputEventJoypadButton and e.button_index == JOY_BUTTON_X)):
 		_home_delete_request()
 	elif home and home_del > 0 and e.is_pressed() and ((e is InputEventKey and e.keycode == KEY_ESCAPE) or (e is InputEventJoypadButton and e.button_index == JOY_BUTTON_B)):
 		home_sel = home_del - 1
 		home_del = 0
+	elif home and home_new > 0 and e.is_pressed() and ((e is InputEventKey and e.keycode == KEY_ESCAPE) or (e is InputEventJoypadButton and e.button_index == JOY_BUTTON_B)):
+		_diff_back()
 	# remember which device was used last, so aim, placement and on-screen hints follow it
 	if e is InputEventMouseMotion:
 		mouse_move_ms = Time.get_ticks_msec()

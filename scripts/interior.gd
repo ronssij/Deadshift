@@ -92,6 +92,7 @@ func build(m, d: Dictionary, seed_i: int, k: String) -> void:
 	_furnish(keep)
 	_place_caches()
 	_place_dead()
+	_rng.seed = seed_i + 7919  # the lights stay put when a difficulty switch changes how many dead were placed
 	_light_rooms()
 	_paint_floor()
 	queue_redraw()
@@ -296,7 +297,7 @@ func _place_caches() -> void:
 
 
 func _place_dead() -> void:
-	var n := _rng.randi_range(_st.z[0], _st.z[1])
+	var n := roundi(_rng.randi_range(_st.z[0], _st.z[1]) * main.df("count"))
 	var rs := _far_rooms()
 	survivor_spot = _spot(rs, 0)
 	for i in n:
