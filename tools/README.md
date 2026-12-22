@@ -18,7 +18,7 @@ Scale: `WS` at the top of `tools/export.js` sets screen pixels per world unit fo
 ## Title music and logo
 
 - `python3 tools/make_music.py` synthesizes `assets/music/title.wav`, a 48 s seamless loop (drone, pad, music box, wind). No samples.
-- `python3 tools/make_logo.py` draws `assets/ui/logo.png` from the game's own pixel font.
+- `python3 tools/make_logo.py` draws `assets/ui/logo.png` from the game's own pixel font. `python3 tools/make_logo.py PAUSED paused.png` draws the pause menu's title the same way.
 - `python3 tools/make_brand.py` makes `branding/` from the in-game logo: `logo.png` (transparent, 6x), `logo_card.png` (1920x1080 on dark) and `icon.png` (1024 app icon).
 
 Re-import in Godot after running either (`godot --headless --import --path .`).

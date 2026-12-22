@@ -748,6 +748,12 @@ func _pause_tick() -> void:
 				if pick == "music":
 					_music_click(r[0], m)
 					pick = ""
+				elif pick == "diff":
+					var from_right: float = r[0].end.x - 10.0 - m.x
+					var w := _tw("<  %s  >" % quests.diff.to_upper(), 6)
+					if from_right < w + 6.0:  # on "<  LEVEL  >": its left half goes down, the right half up
+						_cycle_diff(-1 if from_right > w / 2.0 else 1)
+						pick = ""
 	if not pause_confirm and items[pause_sel] == "music":
 		_music_row_input(Rect2())
 	if pick == "music":
@@ -758,9 +764,7 @@ func _pause_tick() -> void:
 		if Input.is_action_just_pressed("nav_right"):
 			_cycle_diff(1)
 	match pick:
-		"diff":
-			_cycle_diff(1)
-		"resume":
+		"resume", "diff":  # OK on the difficulty keeps the level shown and plays on
 			paused = false
 		"save":
 			save_game()
@@ -822,16 +826,18 @@ func _draw_pause(vp: Vector2) -> void:
 			_t(b.position + Vector2(0, 15), ["YES, RESTART", "NO"][i], 8, C_TEXT if sel else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, b.size.x)
 			pause_rows.append([b, items[i]])
 		return
-	var y := vp.y / 2.0 - 90
-	_t(Vector2(0, y), "PAUSED", 14, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+	W = MENU_W
+	var y := vp.y * 0.24 + 32
+	c.draw_texture(PAUSED_LOGO, Vector2((vp.x - PAUSED_LOGO.get_width()) / 2.0, y - 10 - PAUSED_LOGO.get_height()).floor())
 	for i in items.size():
 		var it: String = items[i]
-		var r := Rect2((vp.x - W) / 2.0, y + 14 + i * 26 + (14 if i > items.find("diff") else 0), W, 36 if it == "diff" else 22)
+		var r := Rect2((vp.x - W) / 2.0, y, W, MENU_H2 if it == "diff" else MENU_H)
+		y += r.size.y + MENU_GAP
 		var sel := i == pause_sel
 		var off := it == "restart" and save_info == null
 		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if sel else C_PANEL, C_AMBER if sel else C_EDGE, 3), r)
 		if it == "music":
-			_draw_music_row(r.grow_individual(0, 1, 0, 0), sel)
+			_draw_music_row(Rect2(r.position + Vector2(0, 1), r.size), sel)
 			pause_rows.append([r, it])
 			continue
 		var txt: String = {"resume": "RESUME", "save": "SAVE GAME", "diff": "DIFFICULTY", "restart": "RESTART FROM LAST SAVE", "settings": "SETTINGS", "title": "MAIN MENU"}[it]
@@ -847,7 +853,7 @@ func _draw_pause(vp: Vector2) -> void:
 		_t(r.position + Vector2(0, 14), sub, 6, C_AMBER if it == "diff" else C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 10)
 		pause_rows.append([r, it])
 	if pause_note != "" and Time.get_ticks_msec() - pause_note_ms < 2500:
-		_t(Vector2(0, y + 28 + items.size() * 26 + 10), pause_note, 7, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+		_t(Vector2(0, y + 10), pause_note, 7, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 	_t(Vector2(0, vp.y - 14), ("D-pad move   A select   + / B resume" if pad_active else "Arrows / mouse move   Enter / click select   Esc resume"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 
 
@@ -1075,6 +1081,11 @@ func _name_input(e: InputEvent) -> void:
 # --- intro: an emergency broadcast breaking up, a loading bar, "press Enter",
 # then the logo flickers on under a dying light and rises to the home page ---
 const LOGO := preload("res://assets/ui/logo.png")
+const PAUSED_LOGO := preload("res://assets/ui/paused.png")
+const MENU_W := 220.0  # home and pause menu rows share one size: MENU_H tall (MENU_H2 with a second line), MENU_GAP apart
+const MENU_H := 22.0
+const MENU_H2 := 36.0
+const MENU_GAP := 4.0
 const MUSIC := preload("res://assets/music/title.wav")
 const LOAD_FROM := 5.2  # loading bar runs from here...
 const PRESS_AT := 7.9  # ...to here, where the intro waits for Enter / A / a click
@@ -1386,14 +1397,17 @@ func _draw_home(vp: Vector2) -> void:
 		home_rows.append([bb, items[3]])
 		_t(Vector2(0, vp.y - 14), ("D-pad move   A select   B back" if pad_active else "Arrows / mouse move   Enter / click select   Esc back"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 		return
-	W = 300.0  # room for a long name, the day, the difficulty and the points
+	W = MENU_W
 	for i in items.size():
 		var it: String = items[i]
-		var r := Rect2((vp.x - W) / 2.0, y + i * 22, W, 19)
+		var qd := _slot_quests(int(it.right(1))) if it.begins_with("slot") else {}
+		var used: bool = it.begins_with("slot") and (slots[int(it.right(1)) - 1] != null or not qd.is_empty())
+		var r := Rect2((vp.x - W) / 2.0, y, W, MENU_H2 if used else MENU_H)  # a slot in use has a second line
+		y += r.size.y + MENU_GAP
 		var sel := i == home_sel
 		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if sel else C_PANEL, C_AMBER if sel else C_EDGE, 3), r)
 		if it == "music":
-			_draw_music_row(r, sel)
+			_draw_music_row(Rect2(r.position + Vector2(0, 1), r.size), sel)
 			home_rows.append([r, it])
 			continue
 		var txt: String = {"name": "NAME", "quit": "QUIT"}.get(it, "")
@@ -1401,23 +1415,24 @@ func _draw_home(vp: Vector2) -> void:
 		if it.begins_with("slot"):
 			var d = slots[int(it.right(1)) - 1]
 			txt = ("SLOT %s  " % it.right(1)) + ("CONTINUE" if d != null else "NEW GAME")
-			sub = "%s  Day %d" % [str(d.get("name", "")), int(d.day)] if d != null else "empty"
-			var qd := _slot_quests(int(it.right(1)))
-			if d != null or not qd.is_empty():
-				sub += "  " + str(qd.get("diff", "normal")).capitalize()
-			if int(qd.get("points", 0)) > 0:
-				sub += "  %d pts" % int(qd.points)
+			sub = "Day %d" % int(d.day) if d != null else "empty"
+			if used:
+				var line := str(d.get("name", "")) + "  " if d != null else ""
+				line += str(qd.get("diff", "normal")).capitalize()
+				if int(qd.get("points", 0)) > 0:
+					line += "  %d pts" % int(qd.points)
+				_t(r.position + Vector2(10, 28), line, 7, C_TEXT if sel else C_MUTE)
 		elif it == "name":
 			txt = "NAME  " + ("" if home_edit else player_name)
 			if home_edit and not home_kb:
-				_caret_text(r.position + Vector2(10 + _tw(txt, 8), 14), player_name, C_AMBER)
+				_caret_text(r.position + Vector2(10 + _tw(txt, 8), 15), player_name, C_AMBER)
 			sub = "type, Enter to keep" if home_edit else "change"
-		_t(r.position + Vector2(10, 14), txt, 8, C_AMBER if sel else C_TEXT)
-		_t(r.position + Vector2(0, 13), sub, 6, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 10)
+		_t(r.position + Vector2(10, 15), txt, 8, C_AMBER if sel else C_TEXT)
+		_t(r.position + Vector2(0, 14), sub, 6, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 10)
 		home_rows.append([r, it])
 	if home_kb:
 		c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.5))
-		_draw_kb(vp, y + 10)
+		_draw_kb(vp, vp.y * 0.24 + 42)
 		return
 	_t(Vector2(0, vp.y - 14), ("D-pad move   A select   X delete slot" if pad_active else "Arrows / mouse move   Enter / click select   Delete: delete slot"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 
@@ -3607,7 +3622,7 @@ func _draw_hud() -> void:
 	var ix := hp.x - _tw("Controls", 7) - 30 - _tw("Inventory", 7)
 	_key(Vector2(ix - 26, hp.y), "LB" if pad_active else "Tab")
 	_t(Vector2(ix, hp.y + 8), "Inventory", 7, C_MUTE)
-	if not game_over and not home and not inv_open:
+	if not game_over and not home and not inv_open and not paused:
 		_draw_hotbar(vp)
 	if not game_over and minimap_on and not inv_open and interior == null:
 		_draw_minimap(vp)  # the inventory takes the right half, where the minimap sits
@@ -4043,7 +4058,7 @@ func _draw_controls(vp: Vector2) -> void:
 	const HEAD := 13.0
 	const GAP := 9.0
 	const TOP := 86.0  # title and tabs, the keyboard / controller switch
-	# three columns: move & fight | survive | camera + game; sized for the wider/taller of both tabs
+	# three columns: move & fight | survive | camera + game; always sized for both tabs, so switching never moves or resizes anything
 	var col_of := func(si: int) -> int: return mini(si, 2)
 	var key_w := [0.0, 0.0, 0.0]
 	var txt_w := [0.0, 0.0, 0.0]
@@ -4057,8 +4072,7 @@ func _draw_controls(vp: Vector2) -> void:
 				var w := 0.0
 				for ki in line[0].size():
 					w += maxf(12.0, _tw(line[0][ki], 7) + 8.0) + 1 + (2 if ki > 0 else 0)
-				if hs == help:
-					key_w[ci] = maxf(key_w[ci], w)
+				key_w[ci] = maxf(key_w[ci], w)
 				txt_w[ci] = maxf(txt_w[ci], _tw(line[1], 8))
 		tallest = maxf(tallest, col_h.max())
 	var cw := [0.0, 0.0, 0.0]

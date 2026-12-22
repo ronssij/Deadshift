@@ -63,6 +63,30 @@ func _init() -> void:
 		check(got.distance_to(at) < 4.0, "minimap_click_%s" % off, "clicked %s, Rook sent to %s" % [at, got])
 	m.hero.goto_path.clear()
 
+	# pause menu, Difficulty: the arrows change it, OK or a click on the rest of the row goes back to the game
+	m.quests.diff = "normal"
+	m.paused = true
+	m.pause_sel = 2
+	for i in 3:
+		await process_frame
+	var row: Rect2 = m.pause_rows[2][0]
+	await click(Vector2(row.end.x - 14, row.position.y + 10))
+	check(m.paused and m.quests.diff == "hard", "right_arrow_harder", m.quests.diff)
+	await click(Vector2(row.end.x - 10 - m._tw("<  HARD  >", 6) + 3, row.position.y + 10))
+	check(m.paused and m.quests.diff == "normal", "left_arrow_easier", m.quests.diff)
+	await click(row.position + Vector2(30, 10))
+	check(not m.paused and m.quests.diff == "normal", "row_click_resumes", m.quests.diff)
+	m.paused = true
+	m.pause_sel = 2
+	await process_frame
+	Input.action_press("nav_ok")
+	for i in 2:
+		await process_frame
+	Input.action_release("nav_ok")
+	check(not m.paused and m.quests.diff == "normal", "ok_resumes", m.quests.diff)
+	m.paused = false
+	m.hero.goto_path.clear()
+
 	# pressed against a wall: he still finds the way round
 	var end := walk(Vector2(1009.27, 546.47), Vector2(940.45, 411.42))
 	check(end.distance_to(Vector2(940.45, 411.42)) < 8.0, "walks_round_from_a_wall", str(end))
