@@ -108,7 +108,7 @@ func _init() -> void:
 	m.save_game()
 	var older: Dictionary = m.save_info.duplicate(true)
 	var real_id: String = m.quests.cur.id
-	m.quests.cur.id = "running_on_empty"
+	m.quests.cur.id = "running_on_empty" if real_id != "running_on_empty" else "first_light"
 	m.quests.cur.step = 0
 	m.save_info = older
 	m.load_game()
