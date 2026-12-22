@@ -1590,15 +1590,33 @@ func find_path(a: Vector2, b: Vector2) -> PackedVector2Array:
 	if interior != null and interior.bounds.grow(80.0).has_point(a):
 		return interior.path(a, b)
 	var out := PackedVector2Array()
-	var ca := cell_of(a)
+	var ca := open_cell(astar, (a - Vector2(GMIN, GMIN)) / CELL)
 	if astar.is_point_solid(ca):
 		return out
 	if b == CORE:
 		b = CORE_APPROACH  # core cell is solid; route to an open spot beside it inside the base
 	var ids := astar.get_id_path(ca, cell_of(b), true)
-	for i in range(1, ids.size()):
+	for i in range(1 if ca == cell_of(a) else 0, ids.size()):
 		out.append(cell_center(ids[i]))
 	return out
+
+
+# The cell a path starts from: the one q (in cells) is in, or when that's blocked because someone stands right
+# against a wall, the nearest open one.
+func open_cell(g: AStarGrid2D, q: Vector2) -> Vector2i:
+	var c := Vector2i(q.floor()).clamp(Vector2i.ZERO, g.region.size - Vector2i.ONE)
+	if not g.is_point_solid(c):
+		return c
+	var best := c
+	var bd := INF
+	for x in range(-2, 3):
+		for y in range(-2, 3):
+			var n := c + Vector2i(x, y)
+			var d := q.distance_to(Vector2(n) + Vector2(0.5, 0.5))
+			if d < bd and g.is_in_boundsv(n) and not g.is_point_solid(n):
+				best = n
+				bd = d
+	return best
 
 
 func random_open_point(near: Vector2, r: float) -> Vector2:
@@ -2091,6 +2109,10 @@ func _process(delta: float) -> void:
 			# click (or hold) to walk there; clicking a supply spot walks to it; searching is always E
 			goto_t = 0.25
 			var target := mouse_world()
+			var on_map = _minimap_pick() if Input.is_action_just_pressed("goto") else null
+			if on_map != null:
+				target = on_map
+				goto_t = 99.0  # the minimap scrolls as he walks: one click, one place
 			var l = loot_near(target)
 			if l != null:
 				target = l.pos
@@ -2636,14 +2658,27 @@ func _mini(p: Vector2, r: Rect2) -> Vector2:
 	return (r.position + q * r.size).floor()
 
 
+func _mini_box(vp: Vector2) -> Rect2:
+	var W := 164.0
+	return Rect2(vp.x - 8 - W, 76, W, floorf(W * map_info.h / map_info.w) + 8)
+
+
+# the place in town under the cursor when it's on the minimap, else null
+func _minimap_pick() -> Variant:
+	var r := _mini_box(hud.ctl.size).grow(-4)
+	var m: Vector2 = hud.ctl.get_local_mouse_position()
+	if not minimap_on or interior != null or not r.has_point(m):
+		return null
+	var q := (m - r.position) / r.size * mini_src.size + mini_src.position
+	return walk_clamp(to_world(q - Vector2(map_info.ox, map_info.oy)))
+
+
 func _draw_minimap(vp: Vector2) -> void:
 	# the town around Rook, top-right under the clock: base, quest place, what the camera shows, Rook
 	var c: Control = hud.ctl
-	var W := 164.0
-	var H := floorf(W * map_info.h / map_info.w)
-	var box := Rect2(vp.x - 8 - W, 76, W, H + 8)
+	var box := _mini_box(vp)
 	c.draw_style_box(_sb(C_PANEL, C_EDGE), box)
-	var r := Rect2(box.position + Vector2(4, 4), Vector2(W - 8, H))
+	var r := box.grow(-4)
 	var full := Vector2(map_info.w, map_info.h)
 	var size := full * MINI_SPAN
 	var ctr := iso(hero.wpos) + Vector2(map_info.ox, map_info.oy)

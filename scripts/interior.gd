@@ -196,10 +196,13 @@ func cell(p: Vector2) -> Vector2i:
 
 func path(a: Vector2, b: Vector2) -> PackedVector2Array:
 	var out := PackedVector2Array()
-	if astar.is_point_solid(cell(a)):
+	if b.y <= bounds.end.y or absf(b.x - exit_pos.x) > ENTRY_W:
+		b = b.clamp(bounds.position + Vector2(4, 4), bounds.end - Vector2(4, 4))  # only the doorstep leads out, not the dark round the walls
+	var ca: Vector2i = main.open_cell(astar, (a - astar.offset) / CELL)
+	if astar.is_point_solid(ca):
 		return out
-	var ids := astar.get_id_path(cell(a), cell(b), true)
-	for i in range(1, ids.size()):
+	var ids := astar.get_id_path(ca, cell(b), true)
+	for i in range(1 if ca == cell(a) else 0, ids.size()):
 		out.append(astar.offset + (Vector2(ids[i]) + Vector2(0.5, 0.5)) * CELL)
 	return out
 

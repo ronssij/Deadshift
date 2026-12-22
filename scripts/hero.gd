@@ -272,8 +272,8 @@ func walk_to(p: Vector2) -> void:
 	goto_path = main.find_path(wpos, p)
 	if goto_path.is_empty():
 		goto_path = PackedVector2Array([p])  # no route from here (hugging a wall): walk straight
-	else:
-		goto_path[goto_path.size() - 1] = p
+	elif goto_path[-1].distance_to(p) < 8.0:
+		goto_path[-1] = p  # (farther off, p is somewhere he can't stand, like inside a building: stop beside it)
 
 
 func _shotgun() -> void:
