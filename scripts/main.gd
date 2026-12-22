@@ -46,6 +46,7 @@ var portrait_box := Rect2()  # Rook's pixels in the idle cell, for the inventory
 var goto_mark := Vector2.INF
 var goto_t := 0.0
 var hero_selected := true  # selected from the start on keyboard and mouse too; clicking Rook (or R3) toggles it
+const LOCK_RANGE := 70.0  # how close a zombie must be before Rook turns to it by himself
 var lock_target = null  # zombie Rook auto-faces while selected
 var lock_manual := false  # target picked with a right-stick flick: keep it until it dies or gets away
 var pad_seen := false
@@ -2940,7 +2941,8 @@ func _update_lock() -> void:
 	if valid and lock_manual:
 		return
 	lock_manual = false
-	lock_target = _nearest_zombie(hero.wpos, 200.0)
+	# held a little farther out than it starts, so a zombie at the edge doesn't make him flick back and forth
+	lock_target = _nearest_zombie(hero.wpos, LOCK_RANGE + (15.0 if valid else 0.0))
 
 
 func _mouse_on_hero() -> bool:
