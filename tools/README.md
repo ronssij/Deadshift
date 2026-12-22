@@ -26,7 +26,3 @@ Re-import in Godot after running either (`godot --headless --import --path .`).
 ## Builds
 
 - `./tools/build.sh` exports macOS and Windows into `build/Build v<V>/`, named `deadshift-v<V>-<timestamp>-mac.zip` (Unix timestamp) / `-windows.zip`. `VERSION` in the script changes only on a release. Needs the Godot 4.8 export templates.
-
-## Crawl sheet fix-up
-
-- After re-exporting sprites, run `python3 tools/make_prone_ns.py`: it copies the SE row of `hero_crawl.png` into S and the NW row into N (a body lying straight toward or away from the camera is mostly foreshortened and looks like a standing figure).
