@@ -1739,7 +1739,7 @@ func enter(d: Dictionary) -> void:
 	fade = 1.0
 	sfx("click", hero.wpos, -4.0, 0.6)
 	var name: String = Quests.kind_name(d.kind)
-	show_msg("Inside the %s. It's dark in here: F for the flashlight, but the beam wakes the dead." % name if not light_ok or not hero.light_on else "Inside the %s. Keep the beam off the sleepers." % name)
+	show_msg("Inside the %s. It's dark in here: %s for the flashlight, but the beam wakes the dead." % [name, "D-Up" if pad_active else "Q"] if not light_ok or not hero.light_on else "Inside the %s. Keep the beam off the sleepers." % name)
 	_quest_event("enter", {"pos": d.pos})
 
 
