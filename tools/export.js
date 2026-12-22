@@ -21,6 +21,6 @@ await post('props/props.json',JSON.stringify(props));
 const SQ=Math.SQRT2,W=Math.ceil(WS*2*(D.MAP+300)/SQ/16)*16,H=Math.ceil(WS*((2*D.MAP+150)/(2*SQ)+190)/16)*16,OX=W/2,OY=Math.round(110*WS),c=mk(W,H),g=c.getContext('2d'),im=g.createImageData(W,H);
 for(let py=0;py<H;py++)for(let px=0;px<W;px++){const u=(px-OX)/WS,v=(py-OY)*2/WS,x=(u*SQ+v*SQ)/2,y=(v*SQ-u*SQ)/2,col=D.rgb(D.gAtGame(x,y)),k=(py*W+px)*4;im.data[k]=col[0];im.data[k+1]=col[1];im.data[k+2]=col[2];im.data[k+3]=255;}
 g.putImageData(im,0,0);await post('ground.png',c);
-await post('map.json',JSON.stringify({ox:OX,oy:OY,w:W,h:H,gmin:-150,gmax:D.MAP+150,map:D.MAP,town:5,scale:WS}));
+await post('map.json',JSON.stringify({ox:OX,oy:OY,w:W,h:H,gmin:-150,gmax:D.MAP+150,map:D.MAP,town:6,scale:WS}));
 console.log('export done',props.length,'props');
 })();

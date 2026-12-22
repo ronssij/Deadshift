@@ -1180,6 +1180,11 @@ function fireStation(v){const parts=[],zones=[[-130,-62,130,62,(x,y)=>GM.conc(x,
   parts.push([P,-20,-24,lootK('fire')],[fireEngine(),-30,52,lootK('fire')],[[Cy([0,0,0],3,10,(x,y,z,f)=>f=='top'?'#8a2a22':(z>7?'#e8e2d4':'#c43a2a'))],80,40,{}],[tires(),110,-40,{}]);
   if(v)parts.push([rubble(742),60,30,{}]);
   return {parts,zones};}
+function hospitalPlace(){const parts=[],zones=[[-128,-128,128,128,(x,y)=>GM.conc(x,y)],[-120,30,120,124,parkG]];
+  parts.push([scaleP(hospital(),.8),0,-60,lootK('hospital')]);
+  parts.push([ambulance(),-70,52,{}],[swapXY(ambulance()),95,70,{}],[car('#5a6a5a'),-20,100,{}],[car('#4a3a30',1),40,96,{}]);
+  parts.push([jersey(),-40,124,{}],[jersey(),40,124,{}],[rubble(770),-105,10,{}],[deadTree(771),110,-20,{}],[deadTree(772),-115,-60,{}],[trash(773),70,20,{}]);
+  return {parts,zones};}
 function cityHall(){const parts=[],zones=[[-128,-128,128,128,(x,y)=>((x|0)%24<1||(y|0)%24<1)?'#9a968c':GM.conc(x,y)],[-40,40,40,128,(x,y)=>vn(x/10,y/10,750)>.7?GM.sand(x,y):'#b0aa9c']];
   const W='#d8d4ca',P=[facade(170,70,52,W,{s:60,fl:26,wz:[7,19],wp:16,ww:8,door:[78,92,24],band:true}),...parapet([],170,70,52,'#c9c4b0',60)];
   P.push(El([0,0,52],[22,22,24],(x,y,z)=>z<0?null:((Math.atan2(y,x)*8/TAU+8|0)%2?'#6a8a7a':'#5a7a6a')),Cy([0,0,52],23,4,'#c9c4b8'),Cp([0,0,74],[0,0,86],.8,'#8a8f92'));
@@ -1314,13 +1319,13 @@ const TOWN=[
   ['cem1|cem2','school0','gas0|shop:pharmacy','park0','police0|strip0','town'],
   ['gas1|park2','town','town','hall','town','mall0'],
   ['town','fire0|shop:hardware','BASE','town','gas2|shop:grocery','jail'],
-  ['mall1','town','strip1|park3','town','fair','gas3|police1'],
+  ['mall1','town','strip1|park3','hospital','fair','gas3|police1'],
   ['shop:gun|fire1','town','park1','strip2|shop:liquor','town','cem3|cem4'],
   ['town','gas4|park4','town','school1','cem0','town']];
 function placeDef(k){const [a,b]=k.split(':');const n=+a.slice(-1);
   if(a=='shop')return shopPlace(b);if(a.startsWith('gas'))return gasStation(n);if(a.startsWith('strip'))return stripMall(n);if(a.startsWith('mall'))return bigMallPlace(n);
   if(a.startsWith('park'))return parkPlace(n);if(a.startsWith('cem'))return cemetery(n);if(a.startsWith('police'))return policeStation(n);if(a.startsWith('fire'))return fireStation(n);if(a.startsWith('school'))return school(n);
-  return {hall:cityHall,fair:amusementPark,jail}[a]();}
+  return {hall:cityHall,fair:amusementPark,jail,hospital:hospitalPlace}[a]();}
 function putPlace(def,cx,cy){for(const z of def.zones)Z([cx+z[0],cy+z[1],cx+z[2],cy+z[3]],z[4]);for(const [P,x,y,o] of def.parts)gp(P,Math.round(cx+x),Math.round(cy+y),o);}
 // gallery preview: all of a place's props merged into one picture
 const previewOf=def=>def.parts.flatMap(([P,x,y])=>mvP(P,x,y));
