@@ -38,6 +38,9 @@ func _init() -> void:
 
 	check(not m.quests.cur.is_empty() and m.quests.order[0] == "first_light", "fresh_slot_deals", str(m.quests.order))
 
+	# task 3 is drawn from the pool; pin it, since some draws finish by themselves on the first frame
+	m.quests.cur.tasks[2] = {"type": "kill", "zombie": "walker", "n": 3, "text": "Kill 3 walkers"}
+	m._quest_save()
 	var civic := Vector2.ZERO
 	for l in m.loot:
 		if l.kind == "civic":
@@ -123,7 +126,7 @@ func _init() -> void:
 	m.quests.cur.tasks = [{"type": "build", "n": 1, "text": "Build a barricade"}]
 	m.quests.cur.prog = 0
 	m._quest_event("build", {})
-	check("points" in m.hud.msg.text, "quest_done_message_kept", m.hud.msg.text)
+	check(m.cheer.get("pts", 0) > 0 and m.cheer.name != "", "quest_done_celebrates", str(m.cheer))
 	m.quests.cur = keep
 	m.quests.done -= 1
 

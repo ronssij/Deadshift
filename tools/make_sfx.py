@@ -374,3 +374,33 @@ for take in range(2):
                    for _ in range(6)])
     save("step%d" % (take + 1), mix(gain(thud, 1.0), crunch), 0.5)
 print("v6 wrote step1-2")
+
+
+# --- v7: quest done: relief, not a party. Two low drum hits, a worn acoustic guitar climbing in A minor,
+# then one open chord that turns warm (F to C) and rings out in an empty room ---
+r7 = random.Random(71)
+
+
+def string(f, sec, damp=0.996):  # a plucked string (Karplus-Strong)
+    p = max(2, int(SR / f))
+    line = lowpass([r7.uniform(-1, 1) for _ in range(p)], 2600)
+    out = []
+    for i in range(n(sec)):
+        v = line[i % p]
+        line[i % p] = damp * 0.5 * (v + line[(i + 1) % p])
+        out.append(v)
+    return mul(out, shape(n(sec), 0.002, 0.5))
+
+
+def note(m):
+    return 440 * 2 ** ((m - 69) / 12)
+
+
+drum = mul(sine(n(0.5), lambda i: 48 + 60 * math.exp(-i / SR / 0.04)), env_exp(n(0.5), 0.14))
+climb = [pad(gain(string(note(m), 1.6), 0.8), 0.17 * j) for j, m in enumerate([45, 52, 57, 60])]
+warm = [pad(gain(string(note(m), 1.8), 0.6), 0.72 + 0.025 * j) for j, m in enumerate([41, 48, 53, 57, 60])]
+home = [pad(gain(string(note(m), 2.6, 0.998), 0.7), 1.3 + 0.03 * j) for j, m in enumerate([36, 48, 52, 55, 60, 64])]
+dry = mix(gain(drum, 0.8), pad(gain(drum, 0.9), 1.3), *climb, *warm, *home)
+room = lowpass(mix(*[pad(gain(dry, g), d) for d, g in ((0.09, 0.3), (0.17, 0.22), (0.29, 0.15), (0.43, 0.09))]), 1500)
+save("quest", mix(dry, room), 0.7)
+print("v7 wrote quest")

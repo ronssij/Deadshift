@@ -18,6 +18,8 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 
 ### Day
 
+- Messages show at the top centre, between the stat panel and the clock, wrapped to fit; inside a building they sit under its name.
+- **Quest done.** Finishing a quest plays a 5-second celebration in the top centre, above Rook, without stopping play: "QUEST DONE!" springs in letter by letter with light rays and confetti, the points count up, a line praises the player by name (warmer for harder quests), then the next quest is named, or that every quest is done. A short, low guitar phrase plays with it (minor, ending warm: relief, not a party) (`main.gd` `_celebrate`, `CHEER_LEN`; `assets/sfx/quest.wav`).
 - The day lasts 16 minutes. 20 seconds before dusk a message warns that night is coming. The player can skip straight to night (N).
 - Zombies trickle in one at a time somewhere on the map, never near Rook and never inside the base, until a cap is reached. By day they are mostly walkers, with some crawlers.
 - With nothing to chase, a zombie wanders: it picks a nearby open spot, shambles there, and picks another.
@@ -36,7 +38,7 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 
 - **Moving.** Click (or hold) to walk somewhere, or use WASD / the left stick. Clicking a supply spot walks to it. Walking is silent.
 - **Running.** Running is fast and loud: every half second it makes a noise that draws nearby zombies. Running always stands Rook up; if he started running from a crouch or a crawl, he drops back to a crouch when he stops.
-- **Stances.** Standing, crouched and crawling. Each step down is slower and harder to spot. While crouched or crawling, nothing Rook does is heard except gunfire. Attacking or reloading from a crawl brings him up to a crouch. Crawling, he faces all 8 directions, like walking.
+- **Stances.** Standing, crouched and crawling. Each step down is slower and harder to spot. While crouched or crawling, nothing Rook does is heard except gunfire. Attacking or reloading from a crawl brings him up to a crouch. Crawling, he faces all 8 directions, like walking. Straight up and straight down have their own pose, elbows and knees spread, so he doesn't look like he's standing.
 - **Aiming.** Holding fire aims the equipped gun; Rook slows to a walk while aiming or busy. Rook starts selected, on keyboard and mouse as well as controller: while selected he turns to face the nearest zombie and aims at it. Clicking him (or R3) turns this off and on. With a controller, pushing the crosshair over a zombie locks onto it.
 - **Flashlight.** Off by default, toggled by the player, and only usable when it's dark. A zombie caught in the beam sees Rook from far away; others notice the glow from a little further than usual.
 - **Bike.** Rook can get on a bike next to him and ride much faster than he runs. Riding makes a little noise. Taking a hit knocks him off.
@@ -292,7 +294,7 @@ Rules in `scripts/quests.gd`; wiring and HUD in `main.gd` (`_quest_*`, `_draw_qu
 - A search task whose places are all searched says "restocks at dawn". A spot counts once a day; after dawn it counts again.
 - Slots dealt before a quest existed get it added at the end of their order.
 - The generator level at dusk is remembered whatever the current task, so a "survive" task that comes up mid-night is judged by it.
-- The quest panel widens to fit a long task.
+- The quest panel is as wide as the stat panel above it; a long task wraps and makes it taller.
 - Quest progress lives in `user://quests<slot>.json` and survives death. Death restarts the current quest at task 1 with the same targets; finished quests and points stay.
 - A run save also records which quest it was on, and its task and progress, so loading it puts the quest back there (only if that quest is still the current one). Nothing is saved while a failed task waits for an answer, and pause and inventory are closed then. Saves from before quests leave the quest as it is.
 - "Get back before dark" fails if Rook is outside the base at dusk; a "survive" task can fail at dawn. Then a prompt offers **Load last saved** (greyed out with no save) or **Restart quest** (the run carries on).

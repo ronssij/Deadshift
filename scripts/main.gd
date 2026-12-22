@@ -2040,6 +2040,10 @@ func _process(delta: float) -> void:
 		f.t += delta
 	fx = fx.filter(func(f): return f.t < f.life)
 	msg_t -= delta
+	if not cheer.is_empty():
+		cheer.t += delta
+		if cheer.t >= CHEER_LEN:
+			cheer = {}
 	_update_lights()
 	_update_hud()
 	fx_node.queue_redraw()
@@ -2310,15 +2314,13 @@ func _quest_load() -> void:
 	quests = Quests.from_dict(d if d is Dictionary else {})
 
 
-func _quest_next(lead := "") -> void:
+func _quest_next(announce := true) -> void:
 	# roll the next quest; seeded from the deal so the same slot rolls the same quest again
 	var rng := RandomNumberGenerator.new()
 	rng.seed = quests.seed_val + quests.done * 7919
 	quests.start_next(_quest_world(), rng)
-	if not quests.cur.is_empty():
-		show_msg(lead + "New quest: %s. %s." % [quests.cur.name, quests.task().text])
-	elif lead != "":
-		show_msg(lead + "Every quest is done.")
+	if announce and not quests.cur.is_empty():
+		show_msg("New quest: %s. %s." % [quests.cur.name, quests.task().text])
 
 
 func _quest_begin() -> void:
@@ -2343,7 +2345,8 @@ func _quest_event(kind: String, d: Dictionary) -> void:
 			show_msg("Task done. Next: %s." % quests.task().text)
 			_quest_save()
 		"quest":
-			_quest_next("Quest done: %s  +%d points.  " % [qname, Quests.POINTS[level]])
+			_quest_next(false)
+			_celebrate(qname, level)
 			_quest_save()
 		"fail":
 			quest_fail = true
@@ -2470,11 +2473,13 @@ func _draw_quest(vp: Vector2) -> void:
 	var c: Control = hud.ctl
 	var t := quests.task()
 	var line := "Every quest in this town is finished." if t.is_empty() else _quest_line(t)
-	var r := Rect2(8, 76, maxf(184.0, _tw(line, 6) + 16.0), 36)  # grows to fit a long task
+	var lines := _wrap(line, 6, 168.0)
+	var r := Rect2(8, 76, 184, 25 + 11 * lines.size())  # as wide as the stat panel above; a long task makes it taller
 	c.draw_style_box(_sb(C_PANEL, C_EDGE), r)
 	var x := r.position.x + 8
 	_t(Vector2(x, r.position.y + 13), "%d pts" % quests.points, 7, C_AMBER, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 16)
-	_t(Vector2(x, r.position.y + 27), line, 6, C_MUTE if t.is_empty() else C_TEXT)
+	for i in lines.size():
+		_t(Vector2(x, r.position.y + 27 + 11 * i), lines[i], 6, C_MUTE if t.is_empty() else C_TEXT)
 	if t.is_empty():
 		_t(Vector2(x, r.position.y + 13), "QUESTS DONE", 7, C_AMBER)
 		return
@@ -3089,11 +3094,11 @@ func _build_hud() -> void:
 	cl.add_child(hud.ctl)
 	hud.ctl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.ctl.draw.connect(_draw_hud)
-	hud.msg = _label(cl, 11, Control.PRESET_CENTER_TOP, HORIZONTAL_ALIGNMENT_CENTER, Vector2(0, 80))
-	hud.msg.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	hud.msg = _label(cl, 11, Control.PRESET_TOP_LEFT, HORIZONTAL_ALIGNMENT_CENTER, Vector2.ZERO)
+	hud.msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	# a panel in the HUD style, so messages read on bright ground by day and in the dark
 	var msb := _sb(Color(C_PANEL, 0.92), C_EDGE)
-	msb.set_content_margin_all(px(5))
+	msb.set_content_margin_all(3)
 	msb.content_margin_left = px(10)
 	msb.content_margin_right = px(10)
 	hud.msg.add_theme_stylebox_override("normal", msb)
@@ -3132,6 +3137,13 @@ func _update_hud() -> void:
 	hud.msg.visible = msg_t > 0.0 and not home and not paused and not show_help and not inv_open and not game_over
 	hud.over.visible = false  # game over is drawn in _draw_game_over
 	hud.msg.modulate.a = clampf(msg_t, 0.0, 1.0)
+	if hud.msg.visible:
+		# in the gap between the stat panel and the clock, wrapped to fit it, under the building's name when inside
+		var x0 := 8.0 + 184.0 + 6.0
+		var x1: float = hud.ctl.size.x - 8.0 - 164.0 - 6.0
+		var w := minf(_tw(hud.msg.text, 11) + 18.0, x1 - x0)
+		hud.msg.size = Vector2(w, 0)
+		hud.msg.position = Vector2(floorf((x0 + x1 - w) / 2.0), 8.0 if interior == null else 26.0)
 	hud.ctl.queue_redraw()
 
 
@@ -3163,6 +3175,18 @@ func _t(p: Vector2, s: String, size: int, c: Color, align := HORIZONTAL_ALIGNMEN
 
 func _tw(s: String, size: int) -> float:
 	return ui_font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, px(size)).x
+
+
+# s broken at spaces into lines no wider than w
+func _wrap(s: String, size: int, w: float) -> Array:
+	var out := [""]
+	for word in s.split(" ", false):
+		var longer: String = (out[-1] + " " + word).strip_edges()
+		if out[-1] != "" and _tw(longer, size) > w:
+			out.append(word)
+		else:
+			out[-1] = longer
+	return out
 
 
 func _hbar(r: Rect2, k: float, c: Color) -> void:
@@ -3406,6 +3430,8 @@ func _draw_hud() -> void:
 		var r := Rect2((vp.x - w) / 2, 8, w, 16)
 		c.draw_style_box(_sb(C_PANEL, C_EDGE), r)
 		_t(r.position + Vector2(0, 11), nm, 8, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, w)
+	if not cheer.is_empty() and not (paused or inv_open or quest_fail or game_over):
+		_draw_cheer(vp)
 	if fade > 0.0:
 		c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, fade))
 	if inv_open:
@@ -3416,6 +3442,88 @@ func _draw_hud() -> void:
 		_draw_pause(vp)
 	if game_over and not show_help:
 		_draw_game_over(vp)
+
+
+# ---------- quest done: the game cheers for the player ----------
+
+const CHEER_LEN := 5.0
+const PRAISE := {
+	"easy": ["Nice work, %s!", "You did it, %s!", "Good going, %s!"],
+	"medium": ["That's how it's done, %s!", "The base is proud of you, %s!", "Brilliant work, %s!"],
+	"hard": ["Unbelievable, %s! What a fight!", "They'll tell stories about you, %s!", "Nothing can stop you, %s!"]}
+const CONFETTI := [Color(0.95, 0.72, 0.25), Color(0.9, 0.35, 0.25), Color(0.45, 0.8, 0.6), Color(0.95, 0.92, 0.85), Color(0.5, 0.65, 0.95)]
+var cheer := {}  # {"t","name","pts","praise","next"} while it plays
+
+
+func _celebrate(qname: String, level: String) -> void:
+	cheer = {"t": 0.0, "name": qname, "pts": Quests.POINTS[level], "praise": PRAISE[level].pick_random() % player_name.strip_edges(),
+		"next": "Every quest is done. This town is yours." if quests.cur.is_empty() else "Next quest: %s" % quests.cur.name}
+	sfx("quest", hero.wpos, -3.0)
+	if pad_active:
+		Input.start_joy_vibration(0, 0.2, 0.5, 0.35)
+
+
+# 0..1 with a springy overshoot
+func _pop(k: float) -> float:
+	k = clampf(k, 0.0, 1.0) - 1.0
+	return 1.0 + 2.7 * k * k * k + 1.7 * k * k
+
+
+func _draw_cheer(vp: Vector2) -> void:
+	# centred, in the space above Rook so a fight stays visible
+	var c: Control = hud.ctl
+	var t: float = cheer.t
+	var out := clampf((CHEER_LEN - t) / 0.4, 0.0, 1.0)  # fades and lifts away at the end
+	var W := maxf(250.0, maxf(_tw(cheer.praise, 8), _tw(cheer.next, 7)) + 24.0)
+	var top := 80.0 - 10.0 * (1.0 - out)
+	var mid := Vector2(vp.x / 2.0, top + 25)
+	# light rays turning slowly behind the title
+	for i in 12:
+		var a := TAU * i / 12.0 + t * 0.35
+		var ln := 105.0 * _pop(t / 0.5)
+		if ln > 1.0:
+			c.draw_colored_polygon(PackedVector2Array([mid, mid + Vector2.from_angle(a - 0.1) * ln, mid + Vector2.from_angle(a + 0.1) * ln]), Color(C_AMBER, 0.13 * out))
+	# the box opens out from its middle
+	var w := floorf(W * ease(clampf(t / 0.3, 0.0, 1.0), 0.3))  # no overshoot: the task panel and minimap are right beside it
+	var box := Rect2(floorf(mid.x - w / 2.0), top, w, 86)
+	c.draw_style_box(_sb(Color(C_PANEL, 0.88 * out), Color(C_AMBER, 0.9 * out)), box)
+	# the title: letters spring in one by one, then ride a small wave, with a glint running across
+	var title := "QUEST DONE!"
+	var x := mid.x - ui_font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	for i in title.length():
+		var cw := ui_font.get_string_size(title[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		var s := 2.0 * _pop((t - 0.12 - 0.045 * i) / 0.3)
+		if s > 0.05 and t > 0.12 + 0.045 * i:
+			var wave := roundf(sin(t * 5.0 - i * 0.55) * 1.6) if t > 0.9 else 0.0
+			var at := Vector2(x + cw, mid.y + 12 + wave)
+			var glint := clampf(1.0 - absf(fmod(t, 1.6) * 14.0 - 2.0 - i) / 1.5, 0.0, 1.0)
+			for pass_ in [[Vector2(2, 2), Color(0, 0, 0, 0.9 * out)], [Vector2.ZERO, Color(C_AMBER.lightened(0.15 + 0.7 * glint), out)]]:
+				c.draw_set_transform(at + pass_[0], 0.0, Vector2(s, s))
+				c.draw_string(ui_font, Vector2(-cw / 2.0, 0), title[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, pass_[1])
+		x += cw * 2.0
+	c.draw_set_transform(Vector2.ZERO)
+	# which quest, the points counting up, a word of praise, then what's next
+	var a1 := clampf((t - 0.75) / 0.25, 0.0, 1.0) * out
+	var pts := int(round(cheer.pts * clampf((t - 0.85) / 0.7, 0.0, 1.0)))
+	var tail := "   +%d points" % pts
+	var full: float = _tw(cheer.name + "   +%d points" % cheer.pts, 8)
+	_t(Vector2(mid.x - full / 2.0, top + 52), cheer.name, 8, Color(C_TEXT, a1))
+	_t(Vector2(mid.x - full / 2.0 + _tw(cheer.name, 8), top + 52), tail, 8, Color(C_AMBER.lightened(0.5 if t > 1.55 and t < 1.75 else 0.0), a1))
+	_t(Vector2(mid.x - W / 2.0, top + 66), cheer.praise, 8, Color(C_TEXT, clampf((t - 1.2) / 0.25, 0.0, 1.0) * out), HORIZONTAL_ALIGNMENT_CENTER, W)
+	_t(Vector2(mid.x - W / 2.0, top + 79), cheer.next, 7, Color(C_MUTE, clampf((t - 2.0) / 0.3, 0.0, 1.0) * out), HORIZONTAL_ALIGNMENT_CENTER, W)
+	# confetti: two bursts from the box's sides, falling and fluttering (worked out from t, nothing stored)
+	for i in 90:
+		var side := -1.0 if i % 2 == 0 else 1.0
+		var tt := t - 0.15 - (0.9 if i % 3 == 0 else 0.0)
+		if tt <= 0.0:
+			continue
+		var r1 := fposmod(sin(i * 12.9898) * 43758.5453, 1.0)
+		var r2 := fposmod(sin(i * 78.233) * 12543.123, 1.0)
+		var v := Vector2(-side * (r1 * 170.0 - 45.0), -70.0 - 100.0 * r2)
+		var p := Vector2(mid.x + side * W / 2.0, top + 50) + v * (1.0 - exp(-tt * 1.8)) / 1.8 + Vector2(sin(tt * 5.0 + i) * 4.0, 26.0 * tt * tt * (0.6 + 0.6 * r1))
+		var flip := absf(cos(tt * (5.0 + 5.0 * r2) + i))
+		var life := clampf((3.0 + r2 - tt) / 0.6, 0.0, 1.0) * out
+		c.draw_rect(Rect2(p.floor(), Vector2(3, 1 + roundf(2.0 * flip))), Color(CONFETTI[i % CONFETTI.size()], life))
 
 
 func _draw_game_over(vp: Vector2) -> void:
