@@ -58,8 +58,18 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 - Holding search for a moment collects it: ammo, scrap, sometimes meds, and once Rook has the shotgun, sometimes shells. The shotgun itself turns up early, by the 7th search at the latest.
 - Searching rattles every half second and clanks when it finishes. How loud depends on what's inside: scrap and a shotgun are loud, ammo and shells rattle, meds barely make a sound. A ring and a QUIET / NOISY / LOUD tag on screen show how far it carried.
 - A searched spot stays empty until the next dawn.
-- What a spot holds depends on the place: police stations, the jail and the gun shop hold more rounds and shells; pharmacies and fire stations more often hold meds; gas stations, garages, factories and the hardware store hold more scrap. Houses, shops, malls, schools, parks, cemeteries and the rest give the normal mix.
+- What a spot holds depends on the place: police stations, the jail and the gun shop hold more rounds and shells; the hospital almost always holds meds; pharmacies and fire stations more often do; gas stations, garages, factories and the hardware store hold more scrap. Houses, shops, malls, schools, parks, cemeteries and the rest give the normal mix.
 - A save made on an older town layout keeps the run but starts every supply spot unsearched, since the spots belong to different buildings now.
+
+### Going inside buildings
+
+- The hospital, pharmacies, the liquor store, the gun shop, the hardware store, grocery stores, police stations, fire stations, city hall, schools, malls and the jail can be entered. Their supplies are inside: E at the old supply spot walks in. Houses, gas stations, garages, parks and cemeteries stay outdoor spots.
+- Inside is a cut-away floor plan: rooms split by low walls with doorways, furniture by kind (shelves, desks, lockers, beds and so on), dried blood. The same door always gives the same layout. Walking back out the front door (south wall) leaves.
+- Inside is dark at any hour (`interior.ambient`). Rooms on the outer walls get dim daylight through windows by day. Each room has one of: a generator lamp, a dying fluorescent tube that cuts out in bursts, a fire barrel, or nothing (weights per kind in `interior.gd` `STYLES`). Walls block light, so the flashlight throws real shadows. The flashlight works indoors by day too.
+- The dead inside (counts and types per kind in `STYLES`, riot zombies in police stations and the jail, bloaters in the hospital's wards) stand asleep. They wake when Rook comes within 34 units (less crouched or crawling) or the beam lands on them, with a groan, a jolt and a "!". They don't wander or head for the base at night.
+- Zombies chasing Rook lose him at the door and wait around outside it.
+- Caches inside work like supply spots outside (same contents by kind, same bag rules). Searching every cache in a building puts out its door marker. Caches restock and the dead come back at dawn. Leaving a building keeps what was searched and who was killed for the rest of that day.
+- Saving inside saves Rook at the door, outside.
 
 ### Building
 
@@ -241,7 +251,7 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 | Generator health | 500; the run ends when it reaches 0 | `main.gd` `CORE_MAX`, `damage_core` |
 | Barricade cost | 10 scrap | `main.gd` `BARRICADE_COST` |
 | Barricade health | 150 | `main.gd` `BARRICADE_HP` |
-| Drawing order by walls | next to a long thin prop (wall, fence, gate door; over 16 long, 6 or less thick) a character is drawn just behind it when on its far side and just in front when on its near side, so the end of a wall no longer draws over or under the wrong side | `main.gd` `sort_y`, `thin_props` |
+| Drawing order by walls | next to a long thin prop (wall, fence, gate door; over 16 long, 6 or less thick; and built barricades) a character or a newly built barricade is drawn just behind it when on its far side and just in front when on its near side, so the end of a wall no longer draws over or under the wrong side | `main.gd` `sort_y`, `thin_props` |
 | Seen-through outline | when a prop drawn in front of Rook or a zombie covers any of 15 points over the body (3 across, 5 down), a tinted outline is drawn above it (Rook teal, zombies red) | `main.gd` `_occluded` |
 | Barricade placement | lamp posts, poles, trash, tires and crates (no side longer than 16) don't stop it; fences, walls and gate doors do; a blocked spot slides to the nearest free one up to 16 units away; the ghost shows where it will go, or turns red and says why (scrap, blocked, Rook in the way, barricade already there) | `main.gd` `_place_why`, `_free_spot`, `PLACE_CLUTTER`, `PLACE_SNAP` |
 | Barricade size | 40 × 9 units footprint, about 1 m tall (8 units; a jersey barrier) | `main.gd` `_barricade_rect`, `lookdev/index.html` `jersey` |
@@ -261,13 +271,15 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 
 ## Quests
 
-Rules in `scripts/quests.gd`; wiring and HUD in `main.gd` (`_quest_*`, `_draw_quest`). Quests still to build: `docs/QUESTS-BACKLOG.md`.
+Rules in `scripts/quests.gd`; wiring and HUD in `main.gd` (`_quest_*`, `_draw_quest`). Every quest: `docs/QUESTS.md`.
 
 | What | Value | Where |
 |---|---|---|
-| Quests per slot | 5, dealt in random order; First light always first | `Quests.QUESTS`, `deal` |
+| Quests per slot | 21, dealt in random order; First light always first | `Quests.QUESTS`, `deal` |
 | Tasks per quest | easy 5, medium 6, hard 7 (written tasks plus random pool tasks) | `QUESTS`, `POOL` |
 | Points | easy 10, medium 25, hard 50 (a score only for now) | `Quests.POINTS` |
+| Dusk (for "at dusk" tasks) | the last 180 s of daylight, and all night | `DUSK_LEN` |
+| Same place | supply spots of one kind within 200 units count as one place for "go to every" | `Quests.SAME_PLACE` |
 | Reach radius | 40 world units from the marked supply spot | `Quests.REACH` |
 | Pool ranges | search 1–3 (never more than the town has), kill walkers or crawlers 3–8, runners 2–4, bloaters 1–2 (night-only types ask for fewer), kill with a weapon 3–6, carry scrap 6–12 or 2 meds, build 2–4 | `POOL`, `roll_task` |
 | Survive with generator | fails if the generator ends the night below half, or below half of what it had at dusk if that was already under half | `event("dusk"/"dawn")` |
@@ -277,7 +289,10 @@ Rules in `scripts/quests.gd`; wiring and HUD in `main.gd` (`_quest_*`, `_draw_qu
 - Kills count by the weapon that dealt the last hit: pistol, shotgun, bat or blast.
 - Riot zombies only appear from night 2, and runners, bloaters and riot zombies only at night; the task line says so.
 - Only barricades Rook builds count for build tasks, not ones rebuilt from a save.
-- A search task whose places are all searched says "restocks at dawn".
+- A search task whose places are all searched says "restocks at dawn". A spot counts once a day; after dawn it counts again.
+- Slots dealt before a quest existed get it added at the end of their order.
+- The generator level at dusk is remembered whatever the current task, so a "survive" task that comes up mid-night is judged by it.
+- The quest panel widens to fit a long task.
 - Quest progress lives in `user://quests<slot>.json` and survives death. Death restarts the current quest at task 1 with the same targets; finished quests and points stay.
 - A run save also records which quest it was on, and its task and progress, so loading it puts the quest back there (only if that quest is still the current one). Nothing is saved while a failed task waits for an answer, and pause and inventory are closed then. Saves from before quests leave the quest as it is.
 - "Get back before dark" fails if Rook is outside the base at dusk; a "survive" task can fail at dawn. Then a prompt offers **Load last saved** (greyed out with no save) or **Restart quest** (the run carries on).

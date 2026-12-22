@@ -16,6 +16,7 @@ var hit_done := false
 var dead_t := 0.0
 var frenzy := 0.0
 var scream_cd := 0.0
+var shrieked := false  # has it ever screamed (quests ask for one killed before it does)
 var wander_to := Vector2.ZERO
 var phase := 0.0
 var spd_mult := 1.0
@@ -24,6 +25,7 @@ var groan_cd := 0.0
 var last_hit := -99.0
 var last_weapon := ""  # what hit it last: pistol, shotgun, bat, blast (quests count kills by weapon)
 var heard_t := 0.0  # seconds left to search a spot (target is then a Vector2)
+var indoor := false  # asleep in a building: wakes up close by or in the flashlight's beam
 var chasing := false  # heard or saw Rook: follows him until he gets LOSE_DIST away
 const LOSE_DIST := 190.0  # day; Rook gets away once this far from a chaser
 const LOSE_DIST_NIGHT := 250.0
@@ -127,6 +129,7 @@ func tick(delta: float) -> void:
 
 	if kind == "screamer" and target is String and target == "hero" and scream_cd <= 0.0 and d < 100.0:
 		scream_cd = 9.0
+		shrieked = true
 		main.scream(wpos)
 		_start_attack()
 		hit_done = true
@@ -151,15 +154,21 @@ func _choose_target() -> void:
 	if frenzy <= 0.0:
 		# crouching and crawling keep Rook unseen from further away; by day a zombie close by still spots him
 		aggro = aggro * h.stealth() if main.is_night else maxf(aggro * h.stealth(), DAY_SIGHT)
+	var beam := false
 	if not h.dead and h.light_shown():
 		# a lit flashlight gives Rook away: a zombie caught in the beam sees him from far, others see the glow
 		var to_z: Vector2 = wpos - h.wpos
-		if to_z.length() < 300.0 and absf(h.aim.angle_to(to_z)) < 0.45:
+		beam = to_z.length() < 300.0 and absf(h.aim.angle_to(to_z)) < 0.45
+		if beam:
 			aggro = maxf(aggro, 300.0)
 		else:
 			aggro *= 1.15
+	if indoor and frenzy <= 0.0:
+		aggro = 300.0 if beam else 34.0 * h.stealth()  # in the dark they only notice him right up close
 	var dist: float = wpos.distance_to(h.wpos)
 	if not h.dead and dist < aggro and not main.hugging:  # against a building wall he can't be seen
+		if indoor and not chasing:
+			main.zombie_woke(self)
 		chasing = true
 	if chasing and (h.dead or main.hugging or dist > (LOSE_DIST_NIGHT if main.is_night else LOSE_DIST)):
 		_lose_hero()
@@ -173,6 +182,9 @@ func _choose_target() -> void:
 		wander_to = main.random_open_point(wpos, 40.0)  # got there: sniff around the spot a little
 		target = null
 		heard_t = 0.0
+	elif indoor:
+		target = null  # asleep on its feet where it stands
+		wander_to = wpos
 	elif main.is_night:
 		target = "core"
 	else:
@@ -184,7 +196,7 @@ func _choose_target() -> void:
 func _lose_hero() -> void:
 	# Rook got away or went into cover: search where he was last seen for a while
 	chasing = false
-	target = main.hero.wpos + Vector2(randf_range(-20, 20), randf_range(-20, 20))
+	target = main.hero_seen_pos() + Vector2(randf_range(-20, 20), randf_range(-20, 20))
 	heard_t = 8.0
 	if state == "attack":
 		state = "move"

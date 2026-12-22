@@ -161,6 +161,10 @@ func _ready() -> void:
 	add_child(ghost_layer)
 
 	_build_props()
+	town_loot_n = loot.size()
+	for l in loot:
+		if l.kind in InteriorScript.KINDS:
+			l["door"] = true  # supplies of these places are inside: E at the spot walks in
 	_build_grid()
 
 	hero = HeroScript.new()
@@ -461,6 +465,9 @@ func _update_edge_fog() -> void:
 
 
 func walk_clamp(p: Vector2) -> Vector2:
+	if interior != null and interior.bounds.grow(80.0).has_point(p):
+		var b: Rect2 = interior.bounds
+		return p.clamp(b.position, b.end + Vector2(0, 10))
 	return p.clamp(Vector2(EDGE_WALK, EDGE_WALK), Vector2(map_info.map - EDGE_WALK, map_info.map - EDGE_WALK))
 
 
@@ -1324,14 +1331,14 @@ func save_game() -> void:
 	var d := {
 		"name": player_name, "day": day, "night": is_night, "phase_t": phase_t, "core_hp": core_hp,
 		"scrap": scrap, "meds": meds, "kills": kills, "searches": searches_done, "spawn": [spawn_left, spawn_total, spawn_cd],
-		"hero": {"pos": [h.wpos.x, h.wpos.y], "hp": h.hp, "ammo": h.ammo, "reserve": h.reserve, "mag": h.mag, "stash": h.stash,
+		"hero": {"pos": [h.wpos.x, h.wpos.y] if interior == null else [door_l.pos.x, door_l.pos.y + 6.0], "hp": h.hp, "ammo": h.ammo, "reserve": h.reserve, "mag": h.mag, "stash": h.stash,
 			"gun": h.gun, "shotgun": h.has_shotgun, "weapon": h.weapon, "light": h.light_on, "stance": h.stance, "facing": h.facing,
 			"bike": bikes.find(h.riding)},
-		"quest": {"id": quests.cur.get("id", ""), "step": quests.cur.get("step", 0), "prog": quests.cur.get("prog", 0)},
-		"town": town_id, "loot": loot.map(func(l): return [l.searched, l.get("items")]),
+		"quest": {"id": quests.cur.get("id", ""), "step": quests.cur.get("step", 0), "prog": quests.cur.get("prog", 0), "seen": quests.cur.get("seen", []).duplicate()},
+		"town": town_id, "loot": loot.slice(0, town_loot_n).map(func(l): return [l.searched, l.get("items")]),
 		"barricades": barricades.map(func(b): return [b.c.x, b.c.y, b.v, b.hp]),
 		"bikes": bikes.map(func(b): return [b.pos.x, b.pos.y, b.facing]),
-		"zombies": zombies.filter(func(z): return not z.dead).map(func(z): return [z.wpos.x, z.wpos.y, z.kind, z.hp, z.max_hp, z.spd_mult]),
+		"zombies": zombies.filter(func(z): return not z.dead and not z.indoor).map(func(z): return [z.wpos.x, z.wpos.y, z.kind, z.hp, z.max_hp, z.spd_mult]),
 	}
 	var f := FileAccess.open(_slot_path(slot), FileAccess.WRITE)
 	f.store_string(JSON.stringify(d))
@@ -1413,7 +1420,10 @@ func load_game(morning := false) -> void:
 	if d.has("quest") and not quests.cur.is_empty() and str(d.quest.get("id", "")) == quests.cur.id:
 		quests.cur.step = clampi(int(d.quest.step), 0, quests.cur.tasks.size() - 1)
 		quests.cur.prog = int(d.quest.prog)
+		quests.cur.seen = Array(d.quest.get("seen", [])).duplicate()
 		quests.cur.spoiled = false
+		if quests.task().get("type", "") == "escort":
+			quests.cur.step -= 1  # saves don't keep the survivor: they're back in hiding
 	quest_fail = false
 
 
@@ -1473,6 +1483,8 @@ func cell_center(c: Vector2i) -> Vector2:
 
 
 func find_path(a: Vector2, b: Vector2) -> PackedVector2Array:
+	if interior != null and interior.bounds.grow(80.0).has_point(a):
+		return interior.path(a, b)
 	var out := PackedVector2Array()
 	var ca := cell_of(a)
 	if astar.is_point_solid(ca):
@@ -1502,6 +1514,171 @@ const BUILDING_AREA := 1200.0
 const HUG_DIST := 6.0  # Rook within this many units of a building wall is hugging it
 var building_rects: Array = []
 var hugging := false
+# ---------- buildings you can walk into ----------
+var InteriorScript := preload("res://scripts/interior.gd")
+var SurvivorScript := preload("res://scripts/survivor.gd")
+var interior = null  # the building Rook is inside, or null
+var door_l = null  # the town supply spot he came in by
+var town_loot_n := 0  # loot past this index belongs to the open interior
+var room_state := {}  # door index -> {"caches": [[searched, items, opened]], "dead": [spot indexes still standing]}; cleared at dawn
+var survivor = null
+var cam_limits := []
+var fade := 0.0
+
+
+func door_near(p: Vector2):
+	if interior != null:
+		return null
+	for i in town_loot_n:
+		var l: Dictionary = loot[i]
+		if l.get("door", false) and l.pos.distance_to(p) < 16.0:
+			return l
+	return null
+
+
+func survivor_near(p: Vector2) -> bool:
+	return survivor != null and not survivor.dead and survivor.state == "hiding" and survivor.wpos.distance_to(p) < 22.0
+
+
+# E: the door or a hiding survivor; false when there's nothing here to use
+func try_use(p: Vector2) -> bool:
+	if survivor_near(p):
+		survivor.state = "follow"
+		show_msg("\"You came back for me?\" They'll follow you. Get them to the base.")
+		sfx("click", p, -6.0)
+		_quest_event("rescue", {})
+		return true
+	var d = door_near(p)
+	if d != null and hero.riding == null:
+		enter(d)
+		return true
+	return false
+
+
+func enter(d: Dictionary) -> void:
+	var i := loot.find(d)
+	door_l = d
+	interior = InteriorScript.new()
+	add_child(interior)
+	interior.build(self, d, i, d.kind)
+	var st: Dictionary = room_state.get(i, {})
+	for j in interior.caches.size():
+		var c: Dictionary = interior.caches[j]
+		if st.has("caches") and j < st.caches.size():
+			c.searched = st.caches[j][0]
+			if st.caches[j][1] != null:
+				c["items"] = st.caches[j][1]
+			c["opened"] = st.caches[j][2]
+		loot.append(c)
+	for j in interior.zombie_spots.size():
+		if st.has("dead") and not j in st.dead:
+			continue
+		var zp: Vector2 = interior.zombie_spots[j]
+		spawn_zombie(zp, interior._st.zt[j % interior._st.zt.size()])
+		zombies[-1].indoor = true
+		zombies[-1].set_meta("spot", j)
+		zombies[-1].facing = randi() % 8
+	# the dead chasing Rook lose him at the door and wait around outside it
+	for z in zombies:
+		if not z.indoor and z.chasing:
+			z.chasing = false
+			z.target = d.pos + Vector2(randf_range(-20, 20), randf_range(15, 30))
+			z.heard_t = 12.0
+	# the rescue: whoever the quest sends Rook for is hiding in the farthest room
+	var t := quests.task()
+	if survivor == null and t.get("type", "") in ["enter", "rescue"] and _rescue_door() == d.pos and interior.survivor_spot != Vector2.INF:
+		survivor = SurvivorScript.new()
+		survivor.main = self
+		survivor.wpos = interior.survivor_spot
+		world_node.add_child(survivor)
+		survivor.init()
+	cam_limits = [cam.limit_left, cam.limit_top, cam.limit_right, cam.limit_bottom]
+	cam.limit_left = -10000000
+	cam.limit_top = -10000000
+	cam.limit_right = 10000000
+	cam.limit_bottom = 10000000
+	_move_party(interior.spawn)
+	edge_rect.visible = false
+	fade = 1.0
+	sfx("click", hero.wpos, -4.0, 0.6)
+	var name: String = Quests.kind_name(d.kind)
+	show_msg("Inside the %s. It's dark in here: F for the flashlight, but the beam wakes the dead." % name if not light_ok or not hero.light_on else "Inside the %s. Keep the beam off the sleepers." % name)
+	_quest_event("enter", {"pos": d.pos})
+
+
+func leave() -> void:
+	var i := loot.find(door_l)
+	var st := {"caches": [], "dead": []}
+	for c in interior.caches:
+		st.caches.append([c.searched, c.get("items"), c.get("opened", false)])
+	for z in zombies.duplicate():
+		if z.indoor:
+			if not z.dead:
+				st.dead.append(z.get_meta("spot"))
+			remove_zombie(z)
+	room_state[i] = st
+	loot.resize(town_loot_n)
+	interior.free_all()
+	interior = null
+	cam.limit_left = cam_limits[0]
+	cam.limit_top = cam_limits[1]
+	cam.limit_right = cam_limits[2]
+	cam.limit_bottom = cam_limits[3]
+	_move_party(push_out(door_l.pos + Vector2(0, 6), hero.radius))
+	edge_rect.visible = true
+	fade = 1.0
+	door_l = null
+
+
+# Rook, and the survivor if they're following, to a new spot (through a door)
+func _move_party(p: Vector2) -> void:
+	hero.wpos = p
+	hero.goto_path = PackedVector2Array()
+	goto_mark = Vector2.INF
+	hero.sync()
+	cam_smooth = iso(p)
+	cam.position = cam_smooth
+	if survivor != null and survivor.state == "follow":
+		survivor.wpos = push_out(p + Vector2(-8, 4), survivor.radius)
+		survivor.path = PackedVector2Array()
+		survivor.sync()
+
+
+func _update_interior(delta: float) -> void:
+	fade = maxf(0.0, fade - delta * 2.5)
+	if survivor != null:
+		survivor.tick(delta)
+		if survivor.state == "follow" and in_base(survivor.wpos) and not quests.task().get("type", "") in ["enter", "rescue", "escort"]:
+			survivor.state = "home"  # safe: they stay at the base
+	if interior != null and hero.wpos.y > interior.bounds.end.y + 1.0:
+		leave()
+
+
+# where the dead last saw Rook: the door he went in by while he's inside
+func hero_seen_pos() -> Vector2:
+	return door_l.pos if interior != null else hero.wpos
+
+
+func zombie_woke(z) -> void:
+	groan(z.wpos, 0.8)
+	shake = maxf(shake, 0.5)
+	fx.append({"type": "text", "pos": z.wpos, "text": "!", "t": 0.0, "life": 1.0})
+
+
+func survivor_died() -> void:
+	show_msg("The survivor is dead.")
+	_quest_event("survivor_dead", {})
+	survivor.queue_free()
+	survivor.ghost.queue_free()
+	survivor = null
+
+
+# the door of the building the rescue sends Rook into
+func _rescue_door() -> Vector2:
+	for t in quests.cur.get("tasks", []):
+		if t.type == "enter":
+			return t.pos
+	return Vector2.INF
 var town_id := 1  # which town layout the map was exported from; saves from another layout skip loot  # updated every frame
 
 
@@ -1534,6 +1711,9 @@ func push_out(p: Vector2, rad: float) -> Vector2:
 		p = _push(p, rad, r)
 	for b in barricades:
 		p = _push(p, rad, b.rect)
+	if interior != null:
+		for r in interior.solids:
+			p = _push(p, rad, r)
 	return p
 
 
@@ -1635,6 +1815,12 @@ func _update_lights() -> void:
 	hero.flash.energy = 1.3 * nk
 	# the flashlight only works at night and in the last 20 s of dusk; daylight switches it off
 	light_ok = is_night or DAY_LEN - phase_t < 20.0
+	if interior != null:  # indoors it's dark at any hour; the windows let a little day in
+		var dl := clampf((lum - 0.25) / 0.5, 0.0, 1.0)
+		ambient.color = interior.ambient(dl)
+		interior.update_lights(time, dl)
+		hero.flash.energy = 1.3
+		light_ok = true
 	if not light_ok:
 		hero.light_on = false
 	hero.flash.visible = not hero.dead and hero.light_on
@@ -1839,7 +2025,8 @@ func _process(delta: float) -> void:
 		melee_block = false
 	hero.tick(delta)
 	hugging = not hero.dead and _hugging_building()
-	_quest_event("tick", {"pos": hero.wpos, "in_base": in_base(hero.wpos), "riding": hero.riding != null, "scrap": scrap, "meds": meds,
+	_update_interior(delta)
+	_quest_event("tick", {"pos": hero.wpos, "in_base": in_base(hero.wpos), "survivor_home": survivor != null and survivor.state == "follow" and in_base(survivor.wpos), "riding": hero.riding != null, "scrap": scrap, "meds": meds,
 		"chased": zombies.any(func(z): return not z.dead and z.chasing)})
 	for z in zombies.duplicate():
 		z.tick(delta)
@@ -1896,9 +2083,11 @@ func _start_day() -> void:
 	is_night = false
 	phase_t = 0.0
 	day += 1
+	room_state.clear()  # buildings restock, and new dead wander in
 	for l in loot:
 		l.searched = false
 		l.erase("items")
+		l.erase("opened")  # restocked: searching it counts again
 	show_msg("Dawn. You survived night %d. The town has been restocked." % (day - 1))
 	_quest_event("dawn", {"core_frac": core_hp / CORE_MAX})
 	save_game()
@@ -1962,7 +2151,7 @@ func remove_zombie(z) -> void:
 
 func on_zombie_died(z) -> void:
 	kills += 1
-	_quest_event("kill", {"zombie": z.kind, "weapon": z.last_weapon})
+	_quest_event("kill", {"zombie": z.kind, "weapon": z.last_weapon, "night": is_night, "shrieked": z.shrieked})
 	blood(z.wpos, 6)
 	if z.kind == "bloater":
 		explode(z.wpos, 30.0, 30.0)
@@ -2014,7 +2203,7 @@ func raycast_zombie(o: Vector2, d: Vector2, rng: float) -> Dictionary:
 	# bullets stop at the first building wall; the result has "t" (and "z" only if a zombie was hit)
 	var best := {}
 	var bt := rng
-	for r in building_rects:
+	for r in building_rects + (interior.walls if interior != null else []):
 		var wt := _ray_rect(o, d, r)
 		if wt < bt:
 			bt = wt
@@ -2093,12 +2282,19 @@ func in_base(p: Vector2) -> bool:
 
 func _quest_world() -> Dictionary:
 	var places := {}
-	for l in loot:
+	for l in loot.slice(0, town_loot_n):
 		var k: String = l.get("kind", "")
 		if not places.has(k):
 			places[k] = []
 		places[k].append(l.pos)
-	return {"places": places}
+	return {"places": places, "base": BASE_AREA.get_center()}
+
+
+const DUSK_LEN := 180.0  # the last stretch of daylight that counts as dusk for quests (s)
+
+
+func _is_dusk() -> bool:
+	return is_night or DAY_LEN - phase_t <= DUSK_LEN
 
 
 func _quest_save() -> void:
@@ -2204,8 +2400,23 @@ func _quest_target() -> Variant:
 	var t := quests.task()
 	if t.is_empty():
 		return null
+	var target = _quest_target_town(t)
+	if interior != null and target != null and not interior.bounds.grow(20.0).has_point(target):
+		return interior.exit_pos  # the way there starts back out the door
+	return target
+
+
+func _quest_target_town(t: Dictionary) -> Variant:
+	if t.type == "rescue":
+		return survivor.wpos if survivor != null else _rescue_door()
+	if t.type == "escort":
+		return BASE_AREA.get_center() if interior == null else interior.exit_pos
 	if t.has("pos") and t.pos != Vector2.ZERO:
 		return t.pos
+	if t.type == "reach_all":
+		var left: Array = quests.unvisited()
+		left.sort_custom(func(a, b): return hero.wpos.distance_to(a) < hero.wpos.distance_to(b))
+		return left[0] if not left.is_empty() else null
 	if t.type == "search":
 		# the nearest spot of that kind still to search (or the nearest of the kind, if all are done till dawn)
 		var best = null
@@ -2229,22 +2440,9 @@ func _quest_target() -> Variant:
 	return null
 
 
-func _draw_quest(vp: Vector2) -> void:
-	if demo or quests.order.is_empty():
-		return
-	var c: Control = hud.ctl
-	var r := Rect2(8, 76, 184, 36)
-	c.draw_style_box(_sb(C_PANEL, C_EDGE), r)
-	var x := r.position.x + 8
-	_t(Vector2(x, r.position.y + 13), "%d pts" % quests.points, 7, C_AMBER, HORIZONTAL_ALIGNMENT_RIGHT, 168)
-	if quests.cur.is_empty():
-		_t(Vector2(x, r.position.y + 13), "QUESTS DONE", 7, C_AMBER)
-		_t(Vector2(x, r.position.y + 27), "Every quest in this town is finished.", 6, C_MUTE)
-		return
-	var t := quests.task()
-	_t(Vector2(x, r.position.y + 13), "%s  %d/%d" % [str(quests.cur.name).to_upper(), int(quests.cur.step) + 1, quests.cur.tasks.size()], 7, C_AMBER)
+func _quest_line(t: Dictionary) -> String:
 	var line: String = t.text
-	if int(t.get("n", 1)) > 1 and t.type in ["search", "kill", "kill_with", "build"]:
+	if int(t.get("n", 1)) > 1 and t.type in ["search", "kill", "kill_with", "kill_each", "reach_all", "build"]:
 		line += "  %d/%d" % [int(quests.cur.prog), int(t.n)]
 	elif t.type == "collect":
 		line += "  %d/%d" % [mini(scrap if t.res == "scrap" else meds, int(t.n)), int(t.n)]
@@ -2253,11 +2451,34 @@ func _draw_quest(vp: Vector2) -> void:
 		line += " (riot zombies come out from night 2)"
 	elif z in ["runner", "bloater", "riot"] and not is_night:
 		line += " (they come out at night)"
+	if t.type == "kill_each":
+		line = "Kill one of each: " + ", ".join(quests.missing())
+	if t.get("when", "") == "dusk" and not _is_dusk():
+		line += " (3 min before night)"
+	elif t.get("when", "") == "night" and not is_night:
+		line += " (wait for night)"
 	if t.type == "search" and not loot.any(func(l): return l.get("kind", "") in t.kinds and not l.searched):
 		line += " (restocks at dawn)"
 	if t.type == "reach_unseen" and quests.cur.get("spoiled", false):
 		line = "Spotted. Lose them, then come back."
-	_t(Vector2(x, r.position.y + 27), line, 6, C_TEXT)
+	return line
+
+
+func _draw_quest(vp: Vector2) -> void:
+	if demo or quests.order.is_empty():
+		return
+	var c: Control = hud.ctl
+	var t := quests.task()
+	var line := "Every quest in this town is finished." if t.is_empty() else _quest_line(t)
+	var r := Rect2(8, 76, maxf(184.0, _tw(line, 6) + 16.0), 36)  # grows to fit a long task
+	c.draw_style_box(_sb(C_PANEL, C_EDGE), r)
+	var x := r.position.x + 8
+	_t(Vector2(x, r.position.y + 13), "%d pts" % quests.points, 7, C_AMBER, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 16)
+	_t(Vector2(x, r.position.y + 27), line, 6, C_MUTE if t.is_empty() else C_TEXT)
+	if t.is_empty():
+		_t(Vector2(x, r.position.y + 13), "QUESTS DONE", 7, C_AMBER)
+		return
+	_t(Vector2(x, r.position.y + 13), "%s  %d/%d" % [str(quests.cur.name).to_upper(), int(quests.cur.step) + 1, quests.cur.tasks.size()], 7, C_AMBER)
 	# marker: on screen, a ring on the ground and a badge with the task's icon above it;
 	# off screen, the badge sits on the screen edge with a notch toward the place and the distance under it
 	var target = _quest_target()
@@ -2347,7 +2568,7 @@ func _task_icon(t: Dictionary) -> String:
 	match t.get("type", ""):
 		"search":
 			return "crate"
-		"kill", "kill_with":
+		"kill", "kill_with", "kill_each":
 			return "kills"
 		"collect":
 			return t.get("res", "scrap")
@@ -2380,6 +2601,10 @@ func _quest_fail_pick(i: int) -> void:
 	quests.restart_quest()
 	_quest_save()
 	quest_fail = false
+	if survivor != null:  # the rescue starts over: they're back in hiding (or simply gone)
+		survivor.ghost.queue_free()
+		survivor.queue_free()
+		survivor = null
 	if not quests.cur.is_empty():
 		show_msg("%s starts over. %s." % [quests.cur.name, quests.task().text])
 
@@ -2395,7 +2620,7 @@ func loot_near(p: Vector2):
 	if is_night:
 		return null
 	for l in loot:
-		if not l.searched and l.pos.distance_to(p) < 16.0:
+		if not l.searched and not l.get("door", false) and l.pos.distance_to(p) < 16.0:
 			return l
 	return null
 
@@ -2407,7 +2632,7 @@ func loot_items(l: Dictionary) -> Dictionary:
 		# themed places: police stations, the jail and gun shops hold more rounds, pharmacies and fire stations more meds, gas stations, garages and hardware more scrap
 		var am := 2 if k in ["police", "jail", "gun"] else 1
 		var sc := 2 if k in ["gas", "garage", "hardware"] else 1
-		var md := 0.8 if k in ["pharmacy", "fire"] else 0.3
+		var md := 0.95 if k == "hospital" else (0.8 if k in ["pharmacy", "fire"] else 0.3)
 		var it := {"ammo": randi_range(6, 18) * am, "scrap": randi_range(5, 15) * sc, "meds": 1 if randf() < md else 0, "shells": 0, "shotgun": false}
 		# the shotgun turns up in roughly one search in five (guaranteed by the 7th); after that, shells do
 		if not hero.has_shotgun and (randf() < 0.2 or searches_done >= 6):
@@ -2452,9 +2677,11 @@ func collect(l: Dictionary) -> void:
 	if left:
 		txt += "  BAG FULL"
 		show_msg("Bag full. The rest stays here: use scrap on barricades or meds to make room.")
+	if l.get("room", false) and interior != null and interior.caches.all(func(c): return c.searched):
+		door_l.searched = true  # emptied: the door's marker goes out till dawn
 	if first:
 		searches_done += 1
-		_quest_event("search", {"kind": l.get("kind", "")})
+		_quest_event("search", {"kind": l.get("kind", ""), "dusk": _is_dusk()})
 	fx.append({"type": "text", "pos": l.pos, "text": txt, "t": 0.0, "life": 2.0})
 	_loot_noise(l, 15.0 + 40.0 * loot_loudness(it))
 
@@ -2602,12 +2829,17 @@ func _add_barricade(c: Vector2, vertical: bool, hp: float) -> void:
 	var props: Array = JSON.parse_string(FileAccess.get_file_as_string("res://assets/props/props.json"))
 	var p: Dictionary = props[i]
 	var s := _prop_sprite("res://assets/props/p%d.png" % i, Vector2(p.ax, p.ay), c)
+	# draw order: behind a wall or fence it's on the far side of, in front of one it's on the near side of
+	var dy := sort_y(c) - s.position.y
+	s.position.y += dy
+	s.offset.y -= dy
 	s.light_mask = 2
 	world_node.add_child(s)
 	var sh := _prop_sprite("res://assets/props/p%d_sh.png" % i, Vector2(p.ax, p.ay), c)
 	shadow_node.add_child(sh)
 	var b := {"rect": r, "hp": hp, "spr": s, "sh": sh, "c": c, "v": vertical}
 	barricades.append(b)
+	thin_props.append({"r": r, "sy": s.position.y, "x": not vertical, "bar": b})  # characters sort past it like a wall
 	for cc in _cells_of(r):
 		astar.set_point_weight_scale(cc, 30.0)
 
@@ -2628,6 +2860,7 @@ func damage_barricade(b: Dictionary, d: float) -> void:
 	b.hp -= d
 	if b.hp <= 0.0:
 		barricades.erase(b)
+		thin_props = thin_props.filter(func(t): return t.get("bar") != b)
 		b.spr.queue_free()
 		b.sh.queue_free()
 		for cc in _cells_of(b.rect):
@@ -2785,10 +3018,6 @@ func _draw_fx() -> void:
 				var p := iso(l.pos) + Vector2(0, -10 + 2.0 * sin(time * 3.0))
 				fx_node.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -3), p + Vector2(3, 0), p + Vector2(0, 3), p + Vector2(-3, 0)]), Color(1, 0.8, 0.25))
 	var spot = loot_near(hero.wpos)
-	if spot == null and hero.riding == null and not game_over and bike_near(hero.wpos) != null:
-		fx_node.draw_string(font, iso(hero.wpos) + Vector2(-40, -30), ("A" if pad_active else "E") + "  Ride bike", HORIZONTAL_ALIGNMENT_CENTER, 80, 8, C_AMBER)
-	elif hero.riding != null and not game_over and time < ride_hint_until:
-		fx_node.draw_string(font, iso(hero.wpos) + Vector2(-40, -34), ("A" if pad_active else "E") + "  Get off", HORIZONTAL_ALIGNMENT_CENTER, 80, 8, C_MUTE)
 	if spot != null and not game_over:
 		var hp := iso(hero.wpos)
 		if hero.search_t > 0.0:
@@ -3054,6 +3283,41 @@ func _draw_peek(vp: Vector2) -> void:
 	_t(Vector2(x0 + kw + 5, b.position.y + 11), lbl, 7, C_TEXT if hero.search_t > 0.0 else C_AMBER)
 
 
+# what E (A) does right here, as a chip under Rook: drawn on the HUD so night and dark rooms don't dim it
+func _use_prompt() -> Variant:
+	if game_over or home or inv_open or paused:
+		return null
+	if survivor_near(hero.wpos):
+		return ["Get them out", true]
+	var d = door_near(hero.wpos)
+	if d != null and hero.riding == null:
+		return ["Go inside the " + Quests.kind_name(d.kind), true]
+	if interior != null and hero.wpos.distance_to(interior.exit_pos) < 24.0:
+		return ["Walk out the door to leave", false]
+	if loot_near(hero.wpos) == null and hero.riding == null and bike_near(hero.wpos) != null:
+		return ["Ride bike", true]
+	if hero.riding != null and time < ride_hint_until:
+		return ["Get off", true]
+	return null
+
+
+func _draw_use_prompt() -> void:
+	var u = _use_prompt()
+	if u == null:
+		return
+	var c: Control = hud.ctl
+	var key: String = ("A" if pad_active else "E") if u[1] else ""
+	var kw := maxf(12.0, _tw(key, 7) + 8.0) + 5.0 if key != "" else 0.0
+	var w := kw + _tw(u[0], 8) + 14.0
+	var sp: Vector2 = get_viewport().get_canvas_transform() * iso(hero.wpos)
+	var r := Rect2((sp + Vector2(-w / 2.0, 14)).floor(), Vector2(w, 17))
+	c.draw_rect(Rect2(r.position + Vector2(2, 2), r.size), Color(0, 0, 0, 0.55))
+	c.draw_style_box(_sb(C_PANEL, C_AMBER if u[1] else C_EDGE), r)
+	if key != "":
+		_key(r.position + Vector2(7, 3), key)
+	_t(r.position + Vector2(7 + kw, 12), u[0], 8, C_TEXT if u[1] else C_MUTE)
+
+
 func _draw_hud() -> void:
 	var c: Control = hud.ctl
 	var vp := c.size
@@ -3065,6 +3329,7 @@ func _draw_hud() -> void:
 		return
 
 	_draw_peek(vp)
+	_draw_use_prompt()
 	# left: survivor
 	var L := Rect2(8, 8, 184, 64)
 	c.draw_style_box(_sb(C_PANEL, C_EDGE), L)
@@ -3131,10 +3396,18 @@ func _draw_hud() -> void:
 	_t(Vector2(ix, hp.y + 8), "Inventory", 7, C_MUTE)
 	if not game_over and not home and not inv_open:
 		_draw_hotbar(vp)
-	if not game_over and minimap_on and not inv_open:
+	if not game_over and minimap_on and not inv_open and interior == null:
 		_draw_minimap(vp)  # the inventory takes the right half, where the minimap sits
 	if not game_over:
 		_draw_quest(vp)
+	if interior != null and not inv_open:
+		var nm: String = Quests.kind_name(interior.kind).to_upper()
+		var w := _tw(nm, 8) + 20
+		var r := Rect2((vp.x - w) / 2, 8, w, 16)
+		c.draw_style_box(_sb(C_PANEL, C_EDGE), r)
+		_t(r.position + Vector2(0, 11), nm, 8, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, w)
+	if fade > 0.0:
+		c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, fade))
 	if inv_open:
 		_draw_inventory(vp)
 	if quest_fail and not paused and not game_over:

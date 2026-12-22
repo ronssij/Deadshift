@@ -66,6 +66,8 @@ func tick(delta: float) -> void:
 	if not main.demo and Input.is_action_just_pressed("interact"):
 		if riding != null:
 			main.dismount()
+		elif main.loot_near(wpos) == null and main.try_use(wpos):
+			pass  # went through a door, or found a survivor
 		elif main.loot_near(wpos) == null and main.bike_near(wpos) != null:
 			main.mount(main.bike_near(wpos))
 	if riding != null:
