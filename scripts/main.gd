@@ -2483,6 +2483,10 @@ func _quest_event(kind: String, d: Dictionary) -> void:
 			_quest_save()
 		"fail":
 			quest_fail = true
+			quest_fail_ms = Time.get_ticks_msec()
+			sfx("quest_fail", hero.wpos, -3.0)
+			if pad_active:
+				Input.start_joy_vibration(0, 0.35, 0.0, 0.6)
 
 
 func _slot_quests(i: int) -> Dictionary:
@@ -2492,9 +2496,18 @@ func _slot_quests(i: int) -> Dictionary:
 
 var quest_fail_sel := 0
 var quest_fail_rows: Array = []
+var quest_fail_ms := -100000  # when it failed; the game stands still meanwhile, so this runs on the real clock
+const FAIL_CHOICE := 2.0  # the two choices come up (and take input) after this long (s), so a click meant for a fight can't pick one
+const FAIL_WORDS := {  # by the task that failed
+	"home": "Night fell before you made it back, %s.",
+	"survive": "The night took too much, %s.",
+	"rescue": "They were waiting for you, %s.",
+	"escort": "They almost made it home, %s."}
 
 
 func _quest_fail_tick() -> void:
+	if Time.get_ticks_msec() - quest_fail_ms < FAIL_CHOICE * 1000.0:
+		return
 	if Input.is_action_just_pressed("nav_left") or Input.is_action_just_pressed("nav_right") or Input.is_action_just_pressed("nav_up") or Input.is_action_just_pressed("nav_down"):
 		quest_fail_sel = 1 - quest_fail_sel
 	if save_info == null:
@@ -2511,20 +2524,48 @@ func _quest_fail_tick() -> void:
 				_quest_fail_pick(r[1])
 
 
+# the quest done celebration's sad twin: the colour drains out, the letters sag, ash falls
 func _draw_quest_fail(vp: Vector2) -> void:
 	var c: Control = hud.ctl
-	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.45))
-	var W := 280.0
-	var r := Rect2(((vp - Vector2(W, 96)) / 2.0).floor(), Vector2(W, 96))
-	c.draw_style_box(_sb(C_PANEL, C_RED), r)
-	var t := quests.task()
-	_t(r.position + Vector2(0, 20), "TASK FAILED", 10, C_RED, HORIZONTAL_ALIGNMENT_CENTER, W)
-	_t(r.position + Vector2(0, 36), str(t.get("text", "")) + ".", 7, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, W)
-	_t(r.position + Vector2(0, 48), "Go back to your last save, or start %s over." % str(quests.cur.get("name", "the quest")), 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
+	var t := (Time.get_ticks_msec() - quest_fail_ms) / 1000.0
+	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.03, 0.04, 0.07, 0.72 * clampf(t / 0.9, 0.0, 1.0)))
+	# ash drifting down the whole screen (worked out from t, nothing stored)
+	for i in 70:
+		var r1 := fposmod(sin(i * 12.9898) * 43758.5453, 1.0)
+		var r2 := fposmod(sin(i * 78.233) * 12543.123, 1.0)
+		var p := Vector2(r1 * vp.x + sin(t * 0.7 + i) * 9.0, fposmod(r2 * vp.y + t * (9.0 + 12.0 * r1), vp.y))
+		c.draw_rect(Rect2(p.floor(), Vector2(1, 1) if i % 3 else Vector2(2, 2)), Color(0.72, 0.74, 0.78, (0.3 + 0.45 * r2) * clampf(t / 1.5, 0.0, 1.0)))
+	var W := 300.0
+	var H := 132.0
+	var a0 := clampf(t / 0.6, 0.0, 1.0)
+	var box := Rect2(((vp - Vector2(W, H)) / 2.0).floor(), Vector2(W, H))
+	var worn := Color(0.62, 0.3, 0.27)  # the usual red, drained
+	c.draw_style_box(_sb(Color(C_PANEL, 0.92 * a0), Color(worn, 0.8 * a0)), box)
+	# the title: letters settle one by one, then sink and lean, each its own amount
+	var title := "QUEST FAILED"
+	var x := vp.x / 2.0 - ui_font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	for i in title.length():
+		var cw := ui_font.get_string_size(title[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		var a := clampf((t - 0.2 - 0.07 * i) / 0.5, 0.0, 1.0)
+		var sag := ease(clampf((t - 1.1 - 0.05 * i) / 1.2, 0.0, 1.0), -2.0)
+		var own := fposmod(sin(i * 4.7 + 1.3) * 917.3, 1.0)
+		var at := Vector2(x + cw, box.position.y + 34 - 5.0 * (1.0 - a) + sag * (1.0 + 4.0 * own))
+		for pass_ in [[Vector2(2, 2), Color(0, 0, 0, 0.9 * a)], [Vector2.ZERO, Color(worn.lightened(0.18), a)]]:
+			c.draw_set_transform(at + pass_[0], sag * (own - 0.5) * 0.22, Vector2(2, 2))
+			c.draw_string(ui_font, Vector2(-cw / 2.0, 0), title[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, pass_[1])
+		x += cw * 2.0
+	c.draw_set_transform(Vector2.ZERO)
+	# which quest, what was lost, and a little hope
+	var words: String = FAIL_WORDS.get(quests.task().get("type", ""), "Not this time, %s.") % player_name.strip_edges()
+	_t(box.position + Vector2(0, 58), str(quests.cur.get("name", "")), 8, Color(C_TEXT, clampf((t - 0.9) / 0.4, 0.0, 1.0)), HORIZONTAL_ALIGNMENT_CENTER, W)
+	_t(box.position + Vector2(0, 73), words, 8, Color(C_MUTE.lightened(0.15), clampf((t - 1.2) / 0.4, 0.0, 1.0)), HORIZONTAL_ALIGNMENT_CENTER, W)
+	_t(box.position + Vector2(0, 87), "The points you earned are still yours.", 7, Color(C_MUTE, clampf((t - 1.5) / 0.4, 0.0, 1.0)), HORIZONTAL_ALIGNMENT_CENTER, W)
 	quest_fail_rows.clear()
+	if t < FAIL_CHOICE:
+		return
 	for i in 2:
 		var off := i == 0 and save_info == null
-		var b := Rect2(r.position + Vector2(20 + i * (W - 40) / 2.0 + 4 * i, 62), Vector2((W - 48) / 2.0, 22))
+		var b := Rect2(box.position + Vector2(20 + i * (W - 40) / 2.0 + 4 * i, 99), Vector2((W - 48) / 2.0, 22))
 		var sel := i == quest_fail_sel
 		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if sel else C_PANEL, C_AMBER if sel else C_EDGE, 3), b)
 		_t(b.position + Vector2(0, 15), ["LOAD LAST SAVED", "RESTART QUEST"][i], 8, C_MUTE if off else (C_TEXT if sel else C_MUTE), HORIZONTAL_ALIGNMENT_CENTER, b.size.x)
@@ -3282,7 +3323,7 @@ func _label(parent: Node, size: int, preset: int, align: int, margin: Vector2) -
 
 func _update_hud() -> void:
 	# modals own the screen: no messages or game-over text on top of them
-	hud.msg.visible = msg_t > 0.0 and not home and not paused and not show_help and not inv_open and not game_over
+	hud.msg.visible = msg_t > 0.0 and not home and not paused and not show_help and not inv_open and not game_over and not quest_fail
 	hud.over.visible = false  # game over is drawn in _draw_game_over
 	hud.msg.modulate.a = clampf(msg_t, 0.0, 1.0)
 	if hud.msg.visible:

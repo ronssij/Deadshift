@@ -404,3 +404,14 @@ dry = mix(gain(drum, 0.8), pad(gain(drum, 0.9), 1.3), *climb, *warm, *home)
 room = lowpass(mix(*[pad(gain(dry, g), d) for d, g in ((0.09, 0.3), (0.17, 0.22), (0.29, 0.15), (0.43, 0.09))]), 1500)
 save("quest", mix(dry, room), 0.7)
 print("v7 wrote quest")
+
+
+# --- v8: quest failed: the same guitar, going down instead of up. A slow falling line over a sinking bass,
+# one tired drum, and a last E minor chord that never gets home ---
+fall = [pad(gain(string(note(m), 2.2, 0.997), 0.75), t) for m, t in ((64, 0.0), (62, 0.5), (60, 1.05), (57, 1.7))]
+sink = [pad(gain(string(note(m), 2.6, 0.998), 0.7), t) for m, t in ((45, 0.0), (41, 1.05), (40, 2.45))]
+last = [pad(gain(string(note(m), 2.8, 0.998), 0.42), 2.5 + 0.09 * j) for j, m in enumerate([52, 55, 59])]
+dry8 = lowpass(mix(gain(drum, 0.6), pad(gain(drum, 0.45), 2.45), *fall, *sink, *last), 1900)
+room8 = lowpass(mix(*[pad(gain(dry8, g), d) for d, g in ((0.11, 0.34), (0.23, 0.26), (0.38, 0.18), (0.57, 0.12))]), 1100)
+save("quest_fail", mix(dry8, room8), 0.6)
+print("v8 wrote quest_fail")

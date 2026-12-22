@@ -67,6 +67,11 @@ func _init() -> void:
 	# a failed task, "Restart quest": back to task 1, the run carries on
 	m.quests.cur.step = 3
 	m.quest_fail = true
+	m.quest_fail_ms = Time.get_ticks_msec()
+	Input.action_press("nav_ok")
+	m._quest_fail_tick()
+	Input.action_release("nav_ok")
+	check(m.quest_fail, "fail_ignores_early_press")
 	var day0: int = m.day
 	m._quest_fail_pick(1)
 	check(m.quests.cur.step == 0 and not m.quest_fail and m.day == day0, "fail_restart_quest", "step=%d fail=%s" % [m.quests.cur.step, m.quest_fail])
