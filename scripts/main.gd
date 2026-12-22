@@ -844,7 +844,7 @@ func _draw_pause(vp: Vector2) -> void:
 		elif it == "diff":
 			sub = "<  %s  >" % quests.diff.to_upper()
 			_t(r.position + Vector2(10, 28), _diff_note(), 7, C_TEXT if sel else C_MUTE)
-		_t(r.position + Vector2(0, 14), sub, 6, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 10)
+		_t(r.position + Vector2(0, 14), sub, 6, C_AMBER if it == "diff" else C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 10)
 		pause_rows.append([r, it])
 	if pause_note != "" and Time.get_ticks_msec() - pause_note_ms < 2500:
 		_t(Vector2(0, y + 28 + items.size() * 26 + 10), pause_note, 7, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
