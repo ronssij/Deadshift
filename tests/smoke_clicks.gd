@@ -63,6 +63,12 @@ func _init() -> void:
 		check(got.distance_to(at) < 4.0, "minimap_click_%s" % off, "clicked %s, Rook sent to %s" % [at, got])
 	m.hero.goto_path.clear()
 
+	# every burning building and car is still where BURNING says, and none of the buildings holds supplies
+	check(m.burning.size() == m.BURNING.size(), "all_fires_lit", str(m.burning.size()))
+	for q in JSON.parse_string(FileAccess.get_file_as_string("res://assets/props/props.json")):
+		if Vector2(q.x, q.y) in m.BURNING and q.loot != null:
+			check(false, "burning_has_supplies", str(q.i))
+
 	# pause menu, Difficulty: the arrows change it, OK or a click on the rest of the row goes back to the game
 	m.quests.diff = "normal"
 	m.paused = true

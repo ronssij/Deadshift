@@ -597,6 +597,78 @@ func _build_props() -> void:
 		if p.win != null:
 			for wv in p.win:
 				_add_light(iso(w + Vector2(wv[0], wv[1])) - Vector2(0, wv[2] * 0.866 * WS), 20.0, Color(1, 0.75, 0.45), 0.9, "win")
+		if w in BURNING:
+			_set_on_fire(s, p, w)
+
+
+# ---------- burning buildings and cars ----------
+# Props that are on fire, by their spot in the town. The buildings hold no supplies and no quest goes there.
+const BURNING: Array[Vector2] = [
+	Vector2(829, 629), Vector2(1432, 909), Vector2(569, 1332), Vector2(1685, 632), Vector2(508, 1891), Vector2(836, 2139),  # buildings
+	Vector2(760, 1020), Vector2(640, 262), Vector2(350, 640), Vector2(1140, 1290), Vector2(1400, 1100),  # cars
+]
+var burning: Array = []  # the burning sprites
+var flame_mat: ShaderMaterial
+var smoke_mat: ShaderMaterial
+var char_mat: ShaderMaterial
+
+
+func _set_on_fire(s: Sprite2D, p: Dictionary, w: Vector2) -> void:
+	if flame_mat == null:
+		flame_mat = _shader_mat("flame")
+		smoke_mat = _shader_mat("smoke")
+		char_mat = _shader_mat("char")
+	var img := s.texture.get_image()
+	var big: bool = p.h >= BUILDING_H
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(w)
+	s.material = char_mat
+	# along the roof (or the car's top): each flame stands on the first solid pixel of its column, a little way in
+	var flames: Array[Rect2] = []
+	var n := 6 if big else 3
+	for i in n:
+		var x := int(img.get_width() * (0.2 + 0.6 * (i + 0.5) / n))
+		var top := 0
+		while top < img.get_height() - 1 and img.get_pixel(x, top).a < 0.5:
+			top += 1
+		var sz := Vector2(rng.randi_range(18, 28), rng.randi_range(30, 48)) if big else Vector2(rng.randi_range(14, 18), rng.randi_range(18, 28))
+		flames.append(Rect2(Vector2(x - sz.x / 2.0, top + (14.0 if big else 8.0) - sz.y).floor() + s.offset, sz))
+	# and out of the two walls we see
+	if big:
+		for i in 4:
+			var k := rng.randf_range(0.2, 0.8)
+			var at := Vector2(lerpf(p.fp[0], p.fp[2], k), p.fp[3]) if i % 2 == 0 else Vector2(p.fp[2], lerpf(p.fp[1], p.fp[3], k))
+			var sz := Vector2(rng.randi_range(9, 13), rng.randi_range(16, 24))
+			flames.append(Rect2((iso(at) - Vector2(sz.x / 2.0, minf(p.h, 60.0) * rng.randf_range(0.25, 0.7) * 0.866 * WS + sz.y)).floor(), sz))
+	var smoke := Vector2(170, 240) if big else Vector2(90, 150)
+	var mid: Rect2 = flames[n / 2]
+	_fire_quads(s, smoke_mat, [Rect2((Vector2(mid.get_center().x - smoke.x * 0.3, mid.end.y - 6.0 - smoke.y)).floor(), smoke)], rng)
+	_fire_quads(s, flame_mat, flames, rng)
+	_add_light(iso(w + Vector2(p.fp[2], p.fp[3]) * 0.8), 120.0 if big else 70.0, Color(1, 0.55, 0.25), 1.2, "fire")
+	burning.append(s)
+
+
+func _shader_mat(file: String) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://scripts/%s.gdshader" % file)
+	return m
+
+
+# Rectangles the shader paints fire or smoke on. Drawn once; only the shader's clock moves.
+func _fire_quads(parent: Node2D, mat: ShaderMaterial, quads: Array, rng: RandomNumberGenerator) -> void:
+	var white := GradientTexture2D.new()  # gives the rectangles their 0..1 coordinates
+	white.width = 4
+	white.height = 4
+	var q := Node2D.new()
+	q.material = mat
+	q.light_mask = 0
+	var cols: Array[Color] = []
+	for r in quads:
+		cols.append(Color(rng.randf(), r.size.x / 255.0, r.size.y / 255.0))
+	q.draw.connect(func():
+		for i in quads.size():
+			q.draw_texture_rect(white, quads[i], false, cols[i]))
+	parent.add_child(q)
 
 
 # ---------- bikes ----------
@@ -1950,6 +2022,8 @@ func _update_lights() -> void:
 		l.light.energy = e
 		l.light.visible = e > 0.01
 	hero.flash.energy = 1.3 * nk
+	flame_mat.set_shader_parameter("t", time)
+	smoke_mat.set_shader_parameter("t", time)
 	# the flashlight only works at night and in the last 20 s of dusk; daylight switches it off
 	light_ok = is_night or DAY_LEN - phase_t < 20.0
 	if interior != null:  # indoors it's dark at any hour; the windows let a little day in
