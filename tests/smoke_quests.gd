@@ -38,6 +38,9 @@ func _init() -> void:
 
 	check(not m.quests.cur.is_empty() and m.quests.order[0] == "first_light", "fresh_slot_deals", str(m.quests.order))
 
+	# task 3 is drawn from the pool; pin it, since some draws finish by themselves on the first frame
+	m.quests.cur.tasks[2] = {"type": "kill", "zombie": "walker", "n": 3, "text": "Kill 3 walkers"}
+	m._quest_save()
 	var civic := Vector2.ZERO
 	for l in m.loot:
 		if l.kind == "civic":
@@ -64,6 +67,11 @@ func _init() -> void:
 	# a failed task, "Restart quest": back to task 1, the run carries on
 	m.quests.cur.step = 3
 	m.quest_fail = true
+	m.quest_fail_ms = Time.get_ticks_msec()
+	Input.action_press("nav_ok")
+	m._quest_fail_tick()
+	Input.action_release("nav_ok")
+	check(m.quest_fail, "fail_ignores_early_press")
 	var day0: int = m.day
 	m._quest_fail_pick(1)
 	check(m.quests.cur.step == 0 and not m.quest_fail and m.day == day0, "fail_restart_quest", "step=%d fail=%s" % [m.quests.cur.step, m.quest_fail])
@@ -100,7 +108,7 @@ func _init() -> void:
 	m.save_game()
 	var older: Dictionary = m.save_info.duplicate(true)
 	var real_id: String = m.quests.cur.id
-	m.quests.cur.id = "running_on_empty"
+	m.quests.cur.id = "running_on_empty" if real_id != "running_on_empty" else "first_light"
 	m.quests.cur.step = 0
 	m.save_info = older
 	m.load_game()
@@ -123,15 +131,50 @@ func _init() -> void:
 	m.quests.cur.tasks = [{"type": "build", "n": 1, "text": "Build a barricade"}]
 	m.quests.cur.prog = 0
 	m._quest_event("build", {})
-	check("points" in m.hud.msg.text, "quest_done_message_kept", m.hud.msg.text)
+	check(m.cheer.get("pts", 0) > 0 and m.cheer.name != "", "quest_done_celebrates", str(m.cheer))
 	m.quests.cur = keep
 	m.quests.done -= 1
+
+	# difficulty: each mode changes hits, crowds, senses, supplies and the generator, in the right direction
+	var seen := {}
+	for mode in ["easy", "normal", "hard"]:
+		m.quests.diff = mode
+		m.hero.hp = 100.0
+		m.hero.hurt(10.0)
+		m.core_hp = 500.0
+		m.damage_core(10.0)
+		m._start_night()
+		var sup := 0
+		for i in 400:
+			var it: Dictionary = m.loot_items({"kind": ""})
+			sup += it.ammo + it.scrap
+		m.hero.stance = 0
+		m.spawn_zombie(m.hero.wpos + Vector2(120, 0), "walker")
+		m.hugging = false
+		m.noise(m.hero.wpos, 110.0)
+		seen[mode] = {"hit": 100.0 - m.hero.hp, "core": 500.0 - m.core_hp, "horde": m.spawn_total, "loot": sup, "heard": m.zombies[-1].chasing}
+		m.remove_zombie(m.zombies[-1])
+		m._start_day()
+	var e: Dictionary = seen.easy
+	var n: Dictionary = seen.normal
+	var h: Dictionary = seen.hard
+	check(is_equal_approx(n.hit, 10.0) and is_equal_approx(n.core, 10.0), "normal_is_unchanged", str(n))
+	check(e.hit < n.hit and n.hit < h.hit and e.core < n.core and n.core < h.core, "difficulty_hits", str(seen))
+	check(e.horde < n.horde and n.horde < h.horde and e.loot > n.loot and n.loot > h.loot, "difficulty_crowds_and_loot", str(seen))
+	check(not e.heard and not n.heard and h.heard, "difficulty_hearing", str(seen))
+	m.quests.diff = "hard"
+	m._quest_save()
+	check(m._slot_quests(3).get("diff") == "hard", "slot_card_knows_difficulty")
 
 	# death: the run save goes, the quest file stays, the quest restarts with the same tasks
 	var tasks: Array = m.quests.to_dict().cur.tasks
 	m.end_game("test")
 	var fq := file_quests()
 	check(not FileAccess.file_exists("user://save3.json") and fq.cur.step == 0 and fq.to_dict().cur.tasks == tasks, "death_restarts_quest", "step=%d" % fq.cur.step)
+
+	# "Try again" after a death stays on the same difficulty
+	m._quest_begin()
+	check(m.quests.diff == "hard", "death_keeps_difficulty", m.quests.diff)
 
 	for f in ["user://save3.json", "user://quests3.json"]:
 		if FileAccess.file_exists(f):

@@ -5,7 +5,7 @@ extends SceneTree
 const Q := preload("res://scripts/quests.gd")
 
 var fails := 0
-var world := {"places": {
+var world := {"base": Vector2(0, 0), "places": {
 	"": [Vector2(100, 100), Vector2(300, 100)],
 	"civic": [Vector2(1380, 543)],
 	"pharmacy": [Vector2(500, 500)],
@@ -15,6 +15,14 @@ var world := {"places": {
 	"gas": [Vector2(10, 10), Vector2(20, 20), Vector2(30, 30), Vector2(40, 40), Vector2(50, 50)],
 	"hardware": [Vector2(1000, 1000)],
 	"garage": [Vector2(1100, 1100), Vector2(1200, 1200)],
+	"school": [Vector2(1300, 200)],
+	"grocery": [Vector2(1300, 400)],
+	"park": [Vector2(1300, 600)],
+	"liquor": [Vector2(1300, 800)],
+	"cemetery": [Vector2(1300, 1000)],
+	"mall": [Vector2(1300, 1200), Vector2(1400, 1200)],
+	"gun": [Vector2(1300, 1400)],
+	"fair": [Vector2(1300, 1600), Vector2(1350, 1600)],
 }}
 
 
@@ -70,10 +78,16 @@ func satisfy(q: Q) -> String:
 			res = q.event("tick", {"pos": t.pos, "riding": true, "chased": false, "scrap": 0, "meds": 0})
 		"search":
 			for i in t.n:
-				res = q.event("search", {"kind": t.kind})
+				res = q.event("search", {"kind": t.kind, "dusk": true})
 		"kill":
 			for i in t.n:
-				res = q.event("kill", {"zombie": t.zombie, "weapon": "pistol"})
+				res = q.event("kill", {"zombie": t.zombie, "weapon": "pistol", "night": true, "shrieked": false})
+		"kill_each":
+			for z in Q.ZOMBIES:
+				res = q.event("kill", {"zombie": z, "weapon": "pistol"})
+		"reach_all":
+			for p in t.spots:
+				res = q.event("tick", {"pos": p, "riding": false, "chased": false, "scrap": 0, "meds": 0})
 		"kill_with":
 			for i in t.n:
 				res = q.event("kill", {"zombie": t.get("zombie", "walker"), "weapon": t.weapon})
@@ -86,6 +100,12 @@ func satisfy(q: Q) -> String:
 			res = q.event("dusk", {"in_base": true})
 		"survive":
 			res = q.event("dawn", {"core_frac": 1.0})
+		"enter":
+			res = q.event("enter", {"pos": t.pos})
+		"rescue":
+			res = q.event("rescue", {})
+		"escort":
+			res = q.event("tick", {"pos": Vector2(-999, -999), "survivor_home": true, "riding": false, "chased": false, "scrap": 0, "meds": 0})
 	return res
 
 
@@ -106,7 +126,7 @@ func test_deal_first_light_first() -> void:
 	var uniq := {}
 	for id in q.order:
 		uniq[id] = true
-	check(q.order.size() == 5 and q.order[0] == "first_light" and uniq.size() == 5, "deal_first_light_first", str(q.order))
+	check(q.order.size() == 21 and q.order[0] == "first_light" and uniq.size() == 21, "deal_first_light_first", str(q.order))
 
 
 func test_same_seed_same_deal() -> void:
@@ -155,7 +175,7 @@ func test_progress_only_current() -> void:
 func test_quest_completes_with_points() -> void:
 	var q := start("first_light")
 	var res := finish_quest(q)
-	check(res == "quest" and q.points == 10 and q.done == 1, "quest_completes_with_points", "res=%s points=%d done=%d" % [res, q.points, q.done])
+	check(res == "quest" and q.points == 15 and q.done == 1, "quest_completes_with_points", "res=%s points=%d done=%d" % [res, q.points, q.done])
 
 
 func test_dusk_outside_fails() -> void:
@@ -238,13 +258,109 @@ func test_from_dict_defaults() -> void:
 	check(q.order.is_empty() and q.done == 0 and q.points == 0, "from_dict_defaults")
 
 
-func test_all_done_after_five() -> void:
+func test_all_quests_can_finish() -> void:
 	var q := dealt()
 	var r := rng()
-	for i in 5:
-		finish_quest(q)
+	var stuck := ""
+	for i in q.order.size():
+		if finish_quest(q) != "quest":
+			stuck = str(q.cur.get("id", "")) + " at " + str(q.task())
+			break
 		q.start_next(world, r)
-	check(q.all_done() and q.cur.is_empty() and q.points == 10 + 10 + 25 + 25 + 50, "all_done_after_five", "done=%d points=%d" % [q.done, q.points])
+	# 5 easy, 9 medium, 7 hard
+	check(stuck == "" and q.all_done() and q.points == 5 * 15 + 9 * 38 + 7 * 75, "all_quests_can_finish", "%s done=%d points=%d" % [stuck, q.done, q.points])
+
+
+# Play a quest up to its first task of this type.
+func until(id: String, type: String) -> Q:
+	var q := start(id)
+	while not q.cur.is_empty() and q.task().type != type:
+		satisfy(q)
+	return q
+
+
+func test_silent_screamer() -> void:
+	var q := until("siren_song", "kill")
+	var loud := q.event("kill", {"zombie": "screamer", "weapon": "bat", "shrieked": true})
+	var quiet := q.event("kill", {"zombie": "screamer", "weapon": "bat", "shrieked": false})
+	check(loud == "" and quiet == "task", "silent_screamer", "%s / %s" % [loud, quiet])
+
+
+func test_farthest_gas() -> void:
+	var t := start("long_way_round").task()
+	check(t.type == "ride" and t.pos == Vector2(50, 50), "farthest_gas", str(t))
+
+
+func test_night_shift_conditions() -> void:
+	var q := start("night_shift")
+	var noon := q.event("search", {"kind": "police", "dusk": false})
+	var dusk := q.event("search", {"kind": "police", "dusk": true})
+	check(noon == "" and dusk == "task", "search_only_at_dusk", "%s / %s" % [noon, dusk])
+	q.event("kill", {"zombie": "walker", "weapon": "bat", "night": false})
+	var day_prog: int = q.cur.prog
+	q.event("kill", {"zombie": "runner", "weapon": "bat", "night": true})
+	check(day_prog == 0 and q.cur.prog == 1, "kills_only_at_night", "%d / %d" % [day_prog, q.cur.prog])
+
+
+func test_dusk_level_survives_task_change() -> void:
+	# the generator level at dusk counts even when "survive" only comes up later that night
+	var q := start("night_shift")
+	satisfy(q)
+	q.event("dusk", {"in_base": true, "core_frac": 0.4})
+	satisfy(q)
+	var res := q.event("dawn", {"core_frac": 0.3})
+	check(res == "task", "dusk_level_survives_task_change", res)
+
+
+func test_one_of_each() -> void:
+	var q := start("clean_sweep")
+	q.event("kill", {"zombie": "walker", "weapon": "bat"})
+	q.event("kill", {"zombie": "walker", "weapon": "bat"})
+	var twice: int = q.cur.prog
+	q = Q.from_dict(JSON.parse_string(JSON.stringify(q.to_dict())))
+	q.event("kill", {"zombie": "walker", "weapon": "bat"})
+	var res := ""
+	for z in Q.ZOMBIES.slice(1):
+		res = q.event("kill", {"zombie": z, "weapon": "bat"})
+	check(twice == 1 and res == "task", "one_of_each", "prog=%d res=%s" % [twice, res])
+	q.restart_quest()
+	check(q.missing().size() == Q.ZOMBIES.size(), "one_of_each_restarts", str(q.missing()))
+
+
+func test_reach_every_station() -> void:
+	# two supply spots at one station are one stop
+	var w: Dictionary = world.duplicate(true)
+	w.places.police = [Vector2(800, 200), Vector2(850, 260), Vector2(900, 1800)]
+	var q := Q.new()
+	q.deal(rng())
+	q.order = ["last_light"]
+	q.start_next(w, rng())
+	var t := q.task()
+	var at := func(p: Vector2): return q.event("tick", {"pos": p, "riding": false, "chased": false, "scrap": 0, "meds": 0})
+	at.call(t.spots[0])
+	at.call(t.spots[0])
+	var once: int = q.cur.prog
+	var res: String = at.call(t.spots[1])
+	check(t.n == 2 and once == 1 and res == "task", "reach_every_station", "n=%d once=%d res=%s" % [t.n, once, res])
+
+
+func test_old_slot_gets_new_quests() -> void:
+	var d := {"order": ["first_light", "armoury", "medicine_run"], "done": 3, "points": 85, "seed": 7}
+	var q := Q.from_dict(d)
+	var q2 := Q.from_dict(d)
+	check(q.order.slice(0, 3) == d.order and q.order.size() == 21 and q.done == 3 and q.points == 85 and not q.all_done() and q.order == q2.order, "old_slot_gets_new_quests", str(q.order))
+
+
+func test_rescue_flow() -> void:
+	var q := start("still_inside")
+	var t: Dictionary = q.task()
+	check(t.type == "enter" and t.kind in ["pharmacy", "police", "fire", "school", "grocery", "mall"] and t.pos in world.places[t.kind], "enter_picks_a_town_building", str(t))
+	check(q.event("enter", {"pos": t.pos + Vector2(30, 0)}) == "", "enter_other_door_ignored")
+	check(q.event("enter", {"pos": t.pos}) == "task" and q.task().type == "rescue", "enter_marked_door")
+	check(q.event("rescue", {}) == "task" and q.task().type == "escort", "rescue_found")
+	check(q.event("tick", {"pos": Vector2.ZERO, "survivor_home": false, "riding": false, "chased": false, "scrap": 0, "meds": 0}) == "", "escort_waits")
+	check(q.event("survivor_dead", {}) == "fail", "escort_fails_on_death")
+	check(q.event("tick", {"pos": Vector2.ZERO, "survivor_home": true, "riding": false, "chased": false, "scrap": 0, "meds": 0}) == "task", "escort_home")
 
 
 func test_survive_judged_from_dusk() -> void:
@@ -273,3 +389,42 @@ func test_kill_counts_by_type() -> void:
 		var t := q.roll_task(tpl, world, r)
 		worst[t.zombie] = maxi(worst.get(t.zombie, 0), t.n)
 	check(worst.get("bloater", 0) <= 2 and worst.get("runner", 0) <= 4 and worst.get("walker", 0) >= 6, "kill_counts_by_type", str(worst))
+
+
+func test_difficulty_pays_and_saves() -> void:
+	var got := {}
+	for m in ["easy", "normal", "hard"]:
+		var q := start("first_light")
+		q.diff = m
+		q.points = 0
+		while q.cur.size() > 0:
+			satisfy(q)
+		got[m] = q.points
+		check(Q.from_dict(JSON.parse_string(JSON.stringify(q.to_dict()))).diff == m, "difficulty_saved_" + m)
+	check(got == {"easy": 10, "normal": 15, "hard": 20}, "difficulty_scales_points", str(got))
+	check(Q.from_dict({}).diff == "normal" and Q.from_dict({"diff": "??"}).diff == "normal", "old_slot_is_normal")
+
+
+func test_switching_difficulty_pays_the_easiest() -> void:
+	# playing on easy and flipping to hard at the last second must not pay hard's points
+	var idle := func(x: Q) -> void: x.event("search", {"kind": "nowhere"})
+	var q := start("first_light")
+	idle.call(q)
+	q.diff = "easy"  # only passing through in the menu
+	q.diff = "hard"
+	check(q.reward("easy") == 15, "menu_flip_costs_nothing", str(q.reward("easy")))
+	q.diff = "easy"
+	idle.call(q)
+	q.diff = "hard"
+	q = Q.from_dict(JSON.parse_string(JSON.stringify(q.to_dict())))
+	check(q.diff == "hard" and q.reward("easy") == 10, "lowest_remembered_after_save", "%s %d" % [q.diff, q.reward("easy")])
+	while q.cur.size() > 0:
+		satisfy(q)
+	check(q.points == 10, "quest_pays_lowest_played", str(q.points))
+	q.start_next(world, rng())
+	check(q.reward("easy") == 20, "next_quest_pays_new_level", str(q.reward("easy")))
+	q.diff = "easy"
+	idle.call(q)
+	q.diff = "hard"
+	q.restart_quest()
+	check(q.reward("easy") == 20, "restarted_quest_pays_new_level", str(q.reward("easy")))

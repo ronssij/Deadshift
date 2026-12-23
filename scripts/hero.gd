@@ -66,6 +66,8 @@ func tick(delta: float) -> void:
 	if not main.demo and Input.is_action_just_pressed("interact"):
 		if riding != null:
 			main.dismount()
+		elif main.loot_near(wpos) == null and main.try_use(wpos):
+			pass  # went through a door, or found a survivor
 		elif main.loot_near(wpos) == null and main.bike_near(wpos) != null:
 			main.mount(main.bike_near(wpos))
 	if riding != null:
@@ -270,8 +272,8 @@ func walk_to(p: Vector2) -> void:
 	goto_path = main.find_path(wpos, p)
 	if goto_path.is_empty():
 		goto_path = PackedVector2Array([p])  # no route from here (hugging a wall): walk straight
-	else:
-		goto_path[goto_path.size() - 1] = p
+	elif goto_path[-1].distance_to(p) < 8.0:
+		goto_path[-1] = p  # (farther off, p is somewhere he can't stand, like inside a building: stop beside it)
 
 
 func _shotgun() -> void:
@@ -368,6 +370,7 @@ func stealth() -> float:
 func hurt(d: float) -> void:
 	if dead:
 		return
+	d *= main.df("dmg")
 	hp -= d
 	hurt_t = 0.3
 	if riding != null:

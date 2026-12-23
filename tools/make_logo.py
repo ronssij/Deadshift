@@ -1,13 +1,14 @@
 # Draws the DEADSHIFT logo as pixel art from the game's own pixel font (no third-party art).
 # Rusted stencil letters, chipped edges, a crack that shifts the lower half sideways, a few drips.
 # Run: python3 tools/make_logo.py  -> writes assets/ui/logo.png, then re-import in Godot.
-import os, random
+# Other titles in the same style: python3 tools/make_logo.py PAUSED paused.png
+import os, random, sys
 from PIL import Image
 
 HERE = os.path.dirname(__file__)
 UI = os.path.join(HERE, "..", "assets", "ui")
 S = 4  # each font pixel becomes S x S logo pixels
-TEXT = "DEADSHIFT"
+TEXT, FILE = sys.argv[1:3] if len(sys.argv) > 2 else ("DEADSHIFT", "logo.png")
 rnd = random.Random(5)
 
 # read the bitmap font (BMFont text format)
@@ -103,5 +104,5 @@ for yy in range(H):
                         out.putpixel((xx + dx, yy + dy), (28, 14, 8, 255))
 out.alpha_composite(img)
 out = out.crop(out.getbbox())
-out.save(os.path.join(UI, "logo.png"))
-print("wrote logo.png", out.size)
+out.save(os.path.join(UI, FILE))
+print("wrote", FILE, out.size)

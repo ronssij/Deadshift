@@ -374,3 +374,44 @@ for take in range(2):
                    for _ in range(6)])
     save("step%d" % (take + 1), mix(gain(thud, 1.0), crunch), 0.5)
 print("v6 wrote step1-2")
+
+
+# --- v7: quest done: relief, not a party. Two low drum hits, a worn acoustic guitar climbing in A minor,
+# then one open chord that turns warm (F to C) and rings out in an empty room ---
+r7 = random.Random(71)
+
+
+def string(f, sec, damp=0.996):  # a plucked string (Karplus-Strong)
+    p = max(2, int(SR / f))
+    line = lowpass([r7.uniform(-1, 1) for _ in range(p)], 2600)
+    out = []
+    for i in range(n(sec)):
+        v = line[i % p]
+        line[i % p] = damp * 0.5 * (v + line[(i + 1) % p])
+        out.append(v)
+    return mul(out, shape(n(sec), 0.002, 0.5))
+
+
+def note(m):
+    return 440 * 2 ** ((m - 69) / 12)
+
+
+drum = mul(sine(n(0.5), lambda i: 48 + 60 * math.exp(-i / SR / 0.04)), env_exp(n(0.5), 0.14))
+climb = [pad(gain(string(note(m), 1.6), 0.8), 0.17 * j) for j, m in enumerate([45, 52, 57, 60])]
+warm = [pad(gain(string(note(m), 1.8), 0.6), 0.72 + 0.025 * j) for j, m in enumerate([41, 48, 53, 57, 60])]
+home = [pad(gain(string(note(m), 2.6, 0.998), 0.7), 1.3 + 0.03 * j) for j, m in enumerate([36, 48, 52, 55, 60, 64])]
+dry = mix(gain(drum, 0.8), pad(gain(drum, 0.9), 1.3), *climb, *warm, *home)
+room = lowpass(mix(*[pad(gain(dry, g), d) for d, g in ((0.09, 0.3), (0.17, 0.22), (0.29, 0.15), (0.43, 0.09))]), 1500)
+save("quest", mix(dry, room), 0.7)
+print("v7 wrote quest")
+
+
+# --- v8: quest failed: the same guitar, going down instead of up. A slow falling line over a sinking bass,
+# one tired drum, and a last E minor chord that never gets home ---
+fall = [pad(gain(string(note(m), 2.2, 0.997), 0.75), t) for m, t in ((64, 0.0), (62, 0.5), (60, 1.05), (57, 1.7))]
+sink = [pad(gain(string(note(m), 2.6, 0.998), 0.7), t) for m, t in ((45, 0.0), (41, 1.05), (40, 2.45))]
+last = [pad(gain(string(note(m), 2.8, 0.998), 0.42), 2.5 + 0.09 * j) for j, m in enumerate([52, 55, 59])]
+dry8 = lowpass(mix(gain(drum, 0.6), pad(gain(drum, 0.45), 2.45), *fall, *sink, *last), 1900)
+room8 = lowpass(mix(*[pad(gain(dry8, g), d) for d, g in ((0.11, 0.34), (0.23, 0.26), (0.38, 0.18), (0.57, 0.12))]), 1100)
+save("quest_fail", mix(dry8, room8), 0.6)
+print("v8 wrote quest_fail")

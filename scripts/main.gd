@@ -10,6 +10,14 @@ const GATE_DOORS := [Vector2(111.5, 360), Vector2(188.5, 360)]  # base gate door
 const BASE_OFS := Vector2(810, 480)  # the base sits in the block beside the city-centre crossroads (lookdev BASE_OFS)
 const CORE := Vector2(252, 500) + BASE_OFS
 const CORE_MAX := 500.0
+# Difficulty, picked when a slot starts and switched from the pause menu (quests.diff). Normal is the plain game; the others multiply:
+# dmg: hits on Rook and barricades; core: hits on the generator; count: zombies by day, at night and in buildings;
+# sense: how far they see and hear; loot: rounds, scrap, shells and the chance of meds
+const DIFF := {
+	"easy": {"dmg": 0.6, "core": 0.6, "count": 0.7, "sense": 0.8, "loot": 1.4},
+	"normal": {"dmg": 1.0, "core": 1.0, "count": 1.0, "sense": 1.0, "loot": 1.0},
+	"hard": {"dmg": 1.4, "core": 1.3, "count": 1.3, "sense": 1.2, "loot": 0.7}}
+const DIFF_TEXT := {"easy": "Fewer, weaker dead. More supplies.", "normal": "The game as it's meant to be.", "hard": "More dead, sharper senses, less to find."}
 const CORE_APPROACH := Vector2(236, 486) + BASE_OFS
 const DAY_LEN := 960.0  # 16 min
 const NIGHT_LEN := 240.0  # 4 min
@@ -46,6 +54,7 @@ var portrait_box := Rect2()  # Rook's pixels in the idle cell, for the inventory
 var goto_mark := Vector2.INF
 var goto_t := 0.0
 var hero_selected := true  # selected from the start on keyboard and mouse too; clicking Rook (or R3) toggles it
+const LOCK_RANGE := 70.0  # how close a zombie must be before Rook turns to it by himself
 var lock_target = null  # zombie Rook auto-faces while selected
 var lock_manual := false  # target picked with a right-stick flick: keep it until it dies or gets away
 var pad_seen := false
@@ -161,6 +170,10 @@ func _ready() -> void:
 	add_child(ghost_layer)
 
 	_build_props()
+	town_loot_n = loot.size()
+	for l in loot:
+		if l.kind in InteriorScript.KINDS:
+			l["door"] = true  # supplies of these places are inside: E at the spot walks in
 	_build_grid()
 
 	hero = HeroScript.new()
@@ -461,6 +474,9 @@ func _update_edge_fog() -> void:
 
 
 func walk_clamp(p: Vector2) -> Vector2:
+	if interior != null and interior.bounds.grow(80.0).has_point(p):
+		var b: Rect2 = interior.bounds
+		return p.clamp(b.position, b.end + Vector2(0, 10))
 	return p.clamp(Vector2(EDGE_WALK, EDGE_WALK), Vector2(map_info.map - EDGE_WALK, map_info.map - EDGE_WALK))
 
 
@@ -581,6 +597,78 @@ func _build_props() -> void:
 		if p.win != null:
 			for wv in p.win:
 				_add_light(iso(w + Vector2(wv[0], wv[1])) - Vector2(0, wv[2] * 0.866 * WS), 20.0, Color(1, 0.75, 0.45), 0.9, "win")
+		if w in BURNING:
+			_set_on_fire(s, p, w)
+
+
+# ---------- burning buildings and cars ----------
+# Props that are on fire, by their spot in the town. The buildings hold no supplies and no quest goes there.
+const BURNING: Array[Vector2] = [
+	Vector2(829, 629), Vector2(1432, 909), Vector2(569, 1332), Vector2(1685, 632), Vector2(508, 1891), Vector2(836, 2139),  # buildings
+	Vector2(760, 1020), Vector2(640, 262), Vector2(350, 640), Vector2(1140, 1290), Vector2(1400, 1100),  # cars
+]
+var burning: Array = []  # the burning sprites
+var flame_mat: ShaderMaterial
+var smoke_mat: ShaderMaterial
+var char_mat: ShaderMaterial
+
+
+func _set_on_fire(s: Sprite2D, p: Dictionary, w: Vector2) -> void:
+	if flame_mat == null:
+		flame_mat = _shader_mat("flame")
+		smoke_mat = _shader_mat("smoke")
+		char_mat = _shader_mat("char")
+	var img := s.texture.get_image()
+	var big: bool = p.h >= BUILDING_H
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(w)
+	s.material = char_mat
+	# along the roof (or the car's top): each flame stands on the first solid pixel of its column, a little way in
+	var flames: Array[Rect2] = []
+	var n := 6 if big else 3
+	for i in n:
+		var x := int(img.get_width() * (0.2 + 0.6 * (i + 0.5) / n))
+		var top := 0
+		while top < img.get_height() - 1 and img.get_pixel(x, top).a < 0.5:
+			top += 1
+		var sz := Vector2(rng.randi_range(18, 28), rng.randi_range(30, 48)) if big else Vector2(rng.randi_range(14, 18), rng.randi_range(18, 28))
+		flames.append(Rect2(Vector2(x - sz.x / 2.0, top + (14.0 if big else 8.0) - sz.y).floor() + s.offset, sz))
+	# and out of the two walls we see
+	if big:
+		for i in 4:
+			var k := rng.randf_range(0.2, 0.8)
+			var at := Vector2(lerpf(p.fp[0], p.fp[2], k), p.fp[3]) if i % 2 == 0 else Vector2(p.fp[2], lerpf(p.fp[1], p.fp[3], k))
+			var sz := Vector2(rng.randi_range(9, 13), rng.randi_range(16, 24))
+			flames.append(Rect2((iso(at) - Vector2(sz.x / 2.0, minf(p.h, 60.0) * rng.randf_range(0.25, 0.7) * 0.866 * WS + sz.y)).floor(), sz))
+	var smoke := Vector2(170, 240) if big else Vector2(90, 150)
+	var mid: Rect2 = flames[n / 2]
+	_fire_quads(s, smoke_mat, [Rect2((Vector2(mid.get_center().x - smoke.x * 0.3, mid.end.y - 6.0 - smoke.y)).floor(), smoke)], rng)
+	_fire_quads(s, flame_mat, flames, rng)
+	_add_light(iso(w + Vector2(p.fp[2], p.fp[3]) * 0.8), 120.0 if big else 70.0, Color(1, 0.55, 0.25), 1.2, "fire")
+	burning.append(s)
+
+
+func _shader_mat(file: String) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://scripts/%s.gdshader" % file)
+	return m
+
+
+# Rectangles the shader paints fire or smoke on. Drawn once; only the shader's clock moves.
+func _fire_quads(parent: Node2D, mat: ShaderMaterial, quads: Array, rng: RandomNumberGenerator) -> void:
+	var white := GradientTexture2D.new()  # gives the rectangles their 0..1 coordinates
+	white.width = 4
+	white.height = 4
+	var q := Node2D.new()
+	q.material = mat
+	q.light_mask = 0
+	var cols: Array[Color] = []
+	for r in quads:
+		cols.append(Color(rng.randf(), r.size.x / 255.0, r.size.y / 255.0))
+	q.draw.connect(func():
+		for i in quads.size():
+			q.draw_texture_rect(white, quads[i], false, cols[i]))
+	parent.add_child(q)
 
 
 # ---------- bikes ----------
@@ -661,6 +749,8 @@ func _home_delete_request() -> void:
 		home_sel = 1  # "No" first
 const PROFILE_PATH := "user://profile.cfg"
 var home := false
+var home_new := 0  # empty slot waiting for its difficulty, 0 = none
+var new_diff := "normal"
 var home_sel := 0
 var home_edit := false  # typing the name
 var home_edit_ms := 0
@@ -705,7 +795,7 @@ var pause_note_ms := 0
 
 
 func _pause_items() -> Array:
-	return ["yes", "no"] if pause_confirm else ["resume", "save", "restart", "settings", "title"]
+	return ["yes", "no"] if pause_confirm else ["resume", "save", "diff", "restart", "settings", "title"]
 
 
 func _pause_tick() -> void:
@@ -730,12 +820,23 @@ func _pause_tick() -> void:
 				if pick == "music":
 					_music_click(r[0], m)
 					pick = ""
+				elif pick == "diff":
+					var from_right: float = r[0].end.x - 10.0 - m.x
+					var w := _tw("<  %s  >" % quests.diff.to_upper(), 6)
+					if from_right < w + 6.0:  # on "<  LEVEL  >": its left half goes down, the right half up
+						_cycle_diff(-1 if from_right > w / 2.0 else 1)
+						pick = ""
 	if not pause_confirm and items[pause_sel] == "music":
 		_music_row_input(Rect2())
 	if pick == "music":
 		_set_music(music_level if music_level > 0 else 5, not music_on or music_level == 0)
+	if not pause_confirm and items[pause_sel] == "diff":
+		if Input.is_action_just_pressed("nav_left"):
+			_cycle_diff(-1)
+		if Input.is_action_just_pressed("nav_right"):
+			_cycle_diff(1)
 	match pick:
-		"resume":
+		"resume", "diff":  # OK on the difficulty keeps the level shown and plays on
 			paused = false
 		"save":
 			save_game()
@@ -759,9 +860,22 @@ func _pause_tick() -> void:
 			get_tree().reload_current_scene()
 		"no":
 			pause_confirm = false
-			pause_sel = 2
+			pause_sel = _pause_items().find("restart")
 	if k != (1 if pause_confirm else 0):
 		pause_rows.clear()
+
+
+func _cycle_diff(by: int) -> void:
+	var ks := DIFF.keys()
+	quests.diff = ks[posmod(ks.find(quests.diff) + by, ks.size())]
+	_quest_save()
+
+
+# the line under the pause menu's Difficulty label
+func _diff_note() -> String:
+	if quests.pays_at() != quests.diff:
+		return "This quest pays %s. The next pays %s." % [quests.pays_at().capitalize(), quests.diff.capitalize()]
+	return DIFF_TEXT[quests.diff]
 
 
 func _draw_pause(vp: Vector2) -> void:
@@ -784,35 +898,42 @@ func _draw_pause(vp: Vector2) -> void:
 			_t(b.position + Vector2(0, 15), ["YES, RESTART", "NO"][i], 8, C_TEXT if sel else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, b.size.x)
 			pause_rows.append([b, items[i]])
 		return
-	var y := vp.y / 2.0 - 70
-	_t(Vector2(0, y), "PAUSED", 14, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+	W = MENU_W
+	var y := vp.y * 0.24 + 32
+	c.draw_texture(PAUSED_LOGO, Vector2((vp.x - PAUSED_LOGO.get_width()) / 2.0, y - 10 - PAUSED_LOGO.get_height()).floor())
 	for i in items.size():
 		var it: String = items[i]
-		var r := Rect2((vp.x - W) / 2.0, y + 14 + i * 26, W, 22)
+		var r := Rect2((vp.x - W) / 2.0, y, W, MENU_H2 if it == "diff" else MENU_H)
+		y += r.size.y + MENU_GAP
 		var sel := i == pause_sel
 		var off := it == "restart" and save_info == null
 		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if sel else C_PANEL, C_AMBER if sel else C_EDGE, 3), r)
 		if it == "music":
-			_draw_music_row(r.grow_individual(0, 1, 0, 0), sel)
+			_draw_music_row(Rect2(r.position + Vector2(0, 1), r.size), sel)
 			pause_rows.append([r, it])
 			continue
-		var txt: String = {"resume": "RESUME", "save": "SAVE GAME", "restart": "RESTART FROM LAST SAVE", "settings": "SETTINGS", "title": "MAIN MENU"}[it]
+		var txt: String = {"resume": "RESUME", "save": "SAVE GAME", "diff": "DIFFICULTY", "restart": "RESTART FROM LAST SAVE", "settings": "SETTINGS", "title": "MAIN MENU"}[it]
 		_t(r.position + Vector2(10, 15), txt, 8, C_MUTE if off else (C_AMBER if sel else C_TEXT))
 		var sub := ""
 		if it == "restart":
 			sub = "no save yet" if off else _saved_when(save_info)
 		elif it == "title":
 			sub = "saves first"
-		_t(r.position + Vector2(0, 14), sub, 6, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 10)
+		elif it == "diff":
+			sub = "<  %s  >" % quests.diff.to_upper()
+			_t(r.position + Vector2(10, 28), _diff_note(), 7, C_TEXT if sel else C_MUTE)
+		_t(r.position + Vector2(0, 14), sub, 6, C_AMBER if it == "diff" else C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 10)
 		pause_rows.append([r, it])
 	if pause_note != "" and Time.get_ticks_msec() - pause_note_ms < 2500:
-		_t(Vector2(0, y + 14 + items.size() * 26 + 10), pause_note, 7, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+		_t(Vector2(0, y + 10), pause_note, 7, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 	_t(Vector2(0, vp.y - 14), ("D-pad move   A select   + / B resume" if pad_active else "Arrows / mouse move   Enter / click select   Esc resume"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 
 
 func _home_items() -> Array:
 	if home_del > 0:
 		return ["del_yes", "del_no"]
+	if home_new > 0:
+		return ["diff_easy", "diff_normal", "diff_hard", "diff_back"]
 	var a := []
 	for i in range(1, SLOTS + 1):
 		a.append("slot%d" % i)
@@ -828,10 +949,18 @@ func _home_tick() -> void:
 		return
 	if Time.get_ticks_msec() - home_edit_ms < 200:
 		return
-	if Input.is_action_just_pressed("nav_down"):
-		home_sel = (home_sel + 1) % items.size()
-	if Input.is_action_just_pressed("nav_up"):
-		home_sel = (home_sel - 1 + items.size()) % items.size()
+	if home_new > 0:  # the cards sit side by side with Back under them
+		if home_sel < 3 and Input.is_action_just_pressed("nav_right"):
+			home_sel = (home_sel + 1) % 3
+		if home_sel < 3 and Input.is_action_just_pressed("nav_left"):
+			home_sel = (home_sel + 2) % 3
+		if Input.is_action_just_pressed("nav_down") or Input.is_action_just_pressed("nav_up"):
+			home_sel = 3 if home_sel < 3 else 1
+	else:
+		if Input.is_action_just_pressed("nav_down"):
+			home_sel = (home_sel + 1) % items.size()
+		if Input.is_action_just_pressed("nav_up"):
+			home_sel = (home_sel - 1 + items.size()) % items.size()
 	var m: Vector2 = hud.ctl.get_local_mouse_position()
 	var pick := ""
 	for r in home_rows:
@@ -851,16 +980,19 @@ func _home_tick() -> void:
 	if pick == "music":
 		_set_music(music_level if music_level > 0 else 5, not music_on or music_level == 0)
 	if pick.begins_with("slot"):
-		slot = int(pick.right(1))
-		Engine.set_meta("ds_slot", slot)
-		save_info = slots[slot - 1]
-		home = false
-		_stop_music()
-		_quest_begin()
-		if save_info != null:
-			load_game(true)
-		else:
-			show_msg("Day 1. Scavenge the town, then get back to the base before dark.")
+		var i := int(pick.right(1))
+		if slots[i - 1] == null and _slot_quests(i).is_empty():  # a brand new slot: pick its difficulty first
+			home_new = i
+			home_sel = 1
+			return
+		_start_slot(i)
+	elif pick == "diff_back":
+		_diff_back()
+	elif pick.begins_with("diff_"):
+		new_diff = pick.trim_prefix("diff_")
+		var i := home_new
+		home_new = 0
+		_start_slot(i)
 	match pick:
 		"del_yes":
 			DirAccess.remove_absolute(_slot_path(home_del))
@@ -878,6 +1010,24 @@ func _home_tick() -> void:
 			kb_sel = Vector2i.ZERO
 		"quit":
 			get_tree().quit()
+
+
+func _diff_back() -> void:
+	home_sel = home_new - 1
+	home_new = 0
+
+
+func _start_slot(i: int) -> void:
+	slot = i
+	Engine.set_meta("ds_slot", slot)
+	save_info = slots[slot - 1]
+	home = false
+	_stop_music()
+	_quest_begin()
+	if save_info != null:
+		load_game(true)
+	else:
+		show_msg("Day 1. Scavenge the town, then get back to the base before dark.")
 
 
 # on-screen keyboard for naming with a controller: D-pad moves, A types, DEL deletes, + or DONE keeps it, B backs out
@@ -1003,6 +1153,11 @@ func _name_input(e: InputEvent) -> void:
 # --- intro: an emergency broadcast breaking up, a loading bar, "press Enter",
 # then the logo flickers on under a dying light and rises to the home page ---
 const LOGO := preload("res://assets/ui/logo.png")
+const PAUSED_LOGO := preload("res://assets/ui/paused.png")
+const MENU_W := 220.0  # home and pause menu rows share one size: MENU_H tall (MENU_H2 with a second line), MENU_GAP apart
+const MENU_H := 22.0
+const MENU_H2 := 36.0
+const MENU_GAP := 4.0
 const MUSIC := preload("res://assets/music/title.wav")
 const LOAD_FROM := 5.2  # loading bar runs from here...
 const PRESS_AT := 7.9  # ...to here, where the intro waits for Enter / A / a click
@@ -1278,13 +1433,53 @@ func _draw_home(vp: Vector2) -> void:
 			home_rows.append([b, items[i]])
 		_t(Vector2(0, vp.y - 14), ("D-pad move   A select   B back" if pad_active else "Arrows / mouse move   Enter / click select   Esc back"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 		return
+	if home_new > 0:
+		# three cards side by side; what the level pays is the biggest thing on each
+		var CW := 112.0
+		var cr := Rect2(((vp.x - CW * 3 - 36) / 2.0), y, CW * 3 + 36, 190)
+		c.draw_style_box(_sb(C_PANEL, C_AMBER), cr)
+		_t(cr.position + Vector2(0, 17), "SLOT %d: CHOOSE YOUR DIFFICULTY" % home_new, 8, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, cr.size.x)
+		_t(cr.position + Vector2(0, 30), "You can change it later from the pause menu.", 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, cr.size.x)
+		for i in 3:
+			var k: String = items[i].trim_prefix("diff_")
+			var hue: Color = [Color(0.45, 0.8, 0.55), C_AMBER, C_RED.lightened(0.15)][i]
+			var s2 := i == home_sel
+			var b := Rect2(cr.position + Vector2(12 + i * (CW + 6), 40), Vector2(CW, 118))
+			c.draw_style_box(_sb(Color(hue.darkened(0.78), 0.95) if s2 else C_PANEL, hue if s2 else C_EDGE, 3), b)
+			_t(b.position + Vector2(0, 15), k.to_upper(), 8, hue if s2 else C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, CW)
+			for n in i + 1:
+				_icon("kills", b.position + Vector2(CW / 2.0 - 4 + (n - i / 2.0) * 12.0, 21))
+			var pay := "x%s" % str(Quests.DIFF_POINTS[k]).trim_suffix(".0")
+			var grow := 2.0 + (0.12 * sin((Time.get_ticks_msec() / 1000.0) * 4.0) if s2 else 0.0)
+			var pw := ui_font.get_string_size(pay, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+			for sh in [[Vector2(2, 2), Color(0, 0, 0, 0.8)], [Vector2.ZERO, hue if s2 else hue.darkened(0.25)]]:
+				c.draw_set_transform(b.position + Vector2(CW / 2.0, 60) + sh[0], 0.0, Vector2(grow, grow))
+				c.draw_string(ui_font, Vector2(-pw / 2.0, 0), pay, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, sh[1])
+			c.draw_set_transform(Vector2.ZERO)
+			_t(b.position + Vector2(0, 73), "QUEST POINTS", 7, C_TEXT if s2 else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, CW)
+			c.draw_rect(Rect2(b.position + Vector2(12, 79), Vector2(CW - 24, 1)), C_EDGE)
+			var ln := _wrap(DIFF_TEXT[k], 7, CW - 12)
+			for n in ln.size():
+				_t(b.position + Vector2(0, 90 + n * 11), ln[n], 7, C_TEXT if s2 else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, CW)
+			home_rows.append([b, items[i]])
+		var bb := Rect2(cr.position + Vector2(cr.size.x / 2.0 - 40, 165), Vector2(80, 17))
+		var bs := home_sel == 3
+		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if bs else C_PANEL, C_AMBER if bs else C_EDGE, 3), bb)
+		_t(bb.position + Vector2(0, 12), "BACK", 8, C_TEXT if bs else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, bb.size.x)
+		home_rows.append([bb, items[3]])
+		_t(Vector2(0, vp.y - 14), ("D-pad move   A select   B back" if pad_active else "Arrows / mouse move   Enter / click select   Esc back"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+		return
+	W = MENU_W
 	for i in items.size():
 		var it: String = items[i]
-		var r := Rect2((vp.x - W) / 2.0, y + i * 22, W, 19)
+		var qd := _slot_quests(int(it.right(1))) if it.begins_with("slot") else {}
+		var used: bool = it.begins_with("slot") and (slots[int(it.right(1)) - 1] != null or not qd.is_empty())
+		var r := Rect2((vp.x - W) / 2.0, y, W, MENU_H2 if used else MENU_H)  # a slot in use has a second line
+		y += r.size.y + MENU_GAP
 		var sel := i == home_sel
 		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if sel else C_PANEL, C_AMBER if sel else C_EDGE, 3), r)
 		if it == "music":
-			_draw_music_row(r, sel)
+			_draw_music_row(Rect2(r.position + Vector2(0, 1), r.size), sel)
 			home_rows.append([r, it])
 			continue
 		var txt: String = {"name": "NAME", "quit": "QUIT"}.get(it, "")
@@ -1292,21 +1487,24 @@ func _draw_home(vp: Vector2) -> void:
 		if it.begins_with("slot"):
 			var d = slots[int(it.right(1)) - 1]
 			txt = ("SLOT %s  " % it.right(1)) + ("CONTINUE" if d != null else "NEW GAME")
-			sub = "%s  Day %d" % [str(d.get("name", "")), int(d.day)] if d != null else "empty"
-			var pts := _slot_points(int(it.right(1)))
-			if pts > 0:
-				sub += "  %d pts" % pts
+			sub = "Day %d" % int(d.day) if d != null else "empty"
+			if used:
+				var line := str(d.get("name", "")) + "  " if d != null else ""
+				line += str(qd.get("diff", "normal")).capitalize()
+				if int(qd.get("points", 0)) > 0:
+					line += "  %d pts" % int(qd.points)
+				_t(r.position + Vector2(10, 28), line, 7, C_TEXT if sel else C_MUTE)
 		elif it == "name":
 			txt = "NAME  " + ("" if home_edit else player_name)
 			if home_edit and not home_kb:
-				_caret_text(r.position + Vector2(10 + _tw(txt, 8), 14), player_name, C_AMBER)
+				_caret_text(r.position + Vector2(10 + _tw(txt, 8), 15), player_name, C_AMBER)
 			sub = "type, Enter to keep" if home_edit else "change"
-		_t(r.position + Vector2(10, 14), txt, 8, C_AMBER if sel else C_TEXT)
-		_t(r.position + Vector2(0, 13), sub, 6, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 10)
+		_t(r.position + Vector2(10, 15), txt, 8, C_AMBER if sel else C_TEXT)
+		_t(r.position + Vector2(0, 14), sub, 6, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 10)
 		home_rows.append([r, it])
 	if home_kb:
 		c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.5))
-		_draw_kb(vp, y + 10)
+		_draw_kb(vp, vp.y * 0.24 + 42)
 		return
 	_t(Vector2(0, vp.y - 14), ("D-pad move   A select   X delete slot" if pad_active else "Arrows / mouse move   Enter / click select   Delete: delete slot"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 
@@ -1324,14 +1522,14 @@ func save_game() -> void:
 	var d := {
 		"name": player_name, "day": day, "night": is_night, "phase_t": phase_t, "core_hp": core_hp,
 		"scrap": scrap, "meds": meds, "kills": kills, "searches": searches_done, "spawn": [spawn_left, spawn_total, spawn_cd],
-		"hero": {"pos": [h.wpos.x, h.wpos.y], "hp": h.hp, "ammo": h.ammo, "reserve": h.reserve, "mag": h.mag, "stash": h.stash,
+		"hero": {"pos": [h.wpos.x, h.wpos.y] if interior == null else [door_l.pos.x, door_l.pos.y + 6.0], "hp": h.hp, "ammo": h.ammo, "reserve": h.reserve, "mag": h.mag, "stash": h.stash,
 			"gun": h.gun, "shotgun": h.has_shotgun, "weapon": h.weapon, "light": h.light_on, "stance": h.stance, "facing": h.facing,
 			"bike": bikes.find(h.riding)},
-		"quest": {"id": quests.cur.get("id", ""), "step": quests.cur.get("step", 0), "prog": quests.cur.get("prog", 0)},
-		"town": town_id, "loot": loot.map(func(l): return [l.searched, l.get("items")]),
+		"quest": {"id": quests.cur.get("id", ""), "step": quests.cur.get("step", 0), "prog": quests.cur.get("prog", 0), "seen": quests.cur.get("seen", []).duplicate()},
+		"town": town_id, "loot": loot.slice(0, town_loot_n).map(func(l): return [l.searched, l.get("items")]),
 		"barricades": barricades.map(func(b): return [b.c.x, b.c.y, b.v, b.hp]),
 		"bikes": bikes.map(func(b): return [b.pos.x, b.pos.y, b.facing]),
-		"zombies": zombies.filter(func(z): return not z.dead).map(func(z): return [z.wpos.x, z.wpos.y, z.kind, z.hp, z.max_hp, z.spd_mult]),
+		"zombies": zombies.filter(func(z): return not z.dead and not z.indoor).map(func(z): return [z.wpos.x, z.wpos.y, z.kind, z.hp, z.max_hp, z.spd_mult]),
 	}
 	var f := FileAccess.open(_slot_path(slot), FileAccess.WRITE)
 	f.store_string(JSON.stringify(d))
@@ -1413,7 +1611,10 @@ func load_game(morning := false) -> void:
 	if d.has("quest") and not quests.cur.is_empty() and str(d.quest.get("id", "")) == quests.cur.id:
 		quests.cur.step = clampi(int(d.quest.step), 0, quests.cur.tasks.size() - 1)
 		quests.cur.prog = int(d.quest.prog)
+		quests.cur.seen = Array(d.quest.get("seen", [])).duplicate()
 		quests.cur.spoiled = false
+		if quests.task().get("type", "") == "escort":
+			quests.cur.step -= 1  # saves don't keep the survivor: they're back in hiding
 	quest_fail = false
 
 
@@ -1473,16 +1674,36 @@ func cell_center(c: Vector2i) -> Vector2:
 
 
 func find_path(a: Vector2, b: Vector2) -> PackedVector2Array:
+	if interior != null and interior.bounds.grow(80.0).has_point(a):
+		return interior.path(a, b)
 	var out := PackedVector2Array()
-	var ca := cell_of(a)
+	var ca := open_cell(astar, (a - Vector2(GMIN, GMIN)) / CELL)
 	if astar.is_point_solid(ca):
 		return out
 	if b == CORE:
 		b = CORE_APPROACH  # core cell is solid; route to an open spot beside it inside the base
 	var ids := astar.get_id_path(ca, cell_of(b), true)
-	for i in range(1, ids.size()):
+	for i in range(1 if ca == cell_of(a) else 0, ids.size()):
 		out.append(cell_center(ids[i]))
 	return out
+
+
+# The cell a path starts from: the one q (in cells) is in, or when that's blocked because someone stands right
+# against a wall, the nearest open one.
+func open_cell(g: AStarGrid2D, q: Vector2) -> Vector2i:
+	var c := Vector2i(q.floor()).clamp(Vector2i.ZERO, g.region.size - Vector2i.ONE)
+	if not g.is_point_solid(c):
+		return c
+	var best := c
+	var bd := INF
+	for x in range(-2, 3):
+		for y in range(-2, 3):
+			var n := c + Vector2i(x, y)
+			var d := q.distance_to(Vector2(n) + Vector2(0.5, 0.5))
+			if d < bd and g.is_in_boundsv(n) and not g.is_point_solid(n):
+				best = n
+				bd = d
+	return best
 
 
 func random_open_point(near: Vector2, r: float) -> Vector2:
@@ -1502,6 +1723,171 @@ const BUILDING_AREA := 1200.0
 const HUG_DIST := 6.0  # Rook within this many units of a building wall is hugging it
 var building_rects: Array = []
 var hugging := false
+# ---------- buildings you can walk into ----------
+var InteriorScript := preload("res://scripts/interior.gd")
+var SurvivorScript := preload("res://scripts/survivor.gd")
+var interior = null  # the building Rook is inside, or null
+var door_l = null  # the town supply spot he came in by
+var town_loot_n := 0  # loot past this index belongs to the open interior
+var room_state := {}  # door index -> {"caches": [[searched, items, opened]], "dead": [spot indexes still standing]}; cleared at dawn
+var survivor = null
+var cam_limits := []
+var fade := 0.0
+
+
+func door_near(p: Vector2):
+	if interior != null:
+		return null
+	for i in town_loot_n:
+		var l: Dictionary = loot[i]
+		if l.get("door", false) and l.pos.distance_to(p) < 16.0:
+			return l
+	return null
+
+
+func survivor_near(p: Vector2) -> bool:
+	return survivor != null and not survivor.dead and survivor.state == "hiding" and survivor.wpos.distance_to(p) < 22.0
+
+
+# E: the door or a hiding survivor; false when there's nothing here to use
+func try_use(p: Vector2) -> bool:
+	if survivor_near(p):
+		survivor.state = "follow"
+		show_msg("\"You came back for me?\" They'll follow you. Get them to the base.")
+		sfx("click", p, -6.0)
+		_quest_event("rescue", {})
+		return true
+	var d = door_near(p)
+	if d != null and hero.riding == null:
+		enter(d)
+		return true
+	return false
+
+
+func enter(d: Dictionary) -> void:
+	var i := loot.find(d)
+	door_l = d
+	interior = InteriorScript.new()
+	add_child(interior)
+	interior.build(self, d, i, d.kind)
+	var st: Dictionary = room_state.get(i, {})
+	for j in interior.caches.size():
+		var c: Dictionary = interior.caches[j]
+		if st.has("caches") and j < st.caches.size():
+			c.searched = st.caches[j][0]
+			if st.caches[j][1] != null:
+				c["items"] = st.caches[j][1]
+			c["opened"] = st.caches[j][2]
+		loot.append(c)
+	for j in interior.zombie_spots.size():
+		if st.has("dead") and not j in st.dead:
+			continue
+		var zp: Vector2 = interior.zombie_spots[j]
+		spawn_zombie(zp, interior._st.zt[j % interior._st.zt.size()])
+		zombies[-1].indoor = true
+		zombies[-1].set_meta("spot", j)
+		zombies[-1].facing = randi() % 8
+	# the dead chasing Rook lose him at the door and wait around outside it
+	for z in zombies:
+		if not z.indoor and z.chasing:
+			z.chasing = false
+			z.target = d.pos + Vector2(randf_range(-20, 20), randf_range(15, 30))
+			z.heard_t = 12.0
+	# the rescue: whoever the quest sends Rook for is hiding in the farthest room
+	var t := quests.task()
+	if survivor == null and t.get("type", "") in ["enter", "rescue"] and _rescue_door() == d.pos and interior.survivor_spot != Vector2.INF:
+		survivor = SurvivorScript.new()
+		survivor.main = self
+		survivor.wpos = interior.survivor_spot
+		world_node.add_child(survivor)
+		survivor.init()
+	cam_limits = [cam.limit_left, cam.limit_top, cam.limit_right, cam.limit_bottom]
+	cam.limit_left = -10000000
+	cam.limit_top = -10000000
+	cam.limit_right = 10000000
+	cam.limit_bottom = 10000000
+	_move_party(interior.spawn)
+	edge_rect.visible = false
+	fade = 1.0
+	sfx("click", hero.wpos, -4.0, 0.6)
+	var name: String = Quests.kind_name(d.kind)
+	show_msg("Inside the %s. It's dark in here: %s for the flashlight, but the beam wakes the dead." % [name, "D-Up" if pad_active else "Q"] if not light_ok or not hero.light_on else "Inside the %s. Keep the beam off the sleepers." % name)
+	_quest_event("enter", {"pos": d.pos})
+
+
+func leave() -> void:
+	var i := loot.find(door_l)
+	var st := {"caches": [], "dead": []}
+	for c in interior.caches:
+		st.caches.append([c.searched, c.get("items"), c.get("opened", false)])
+	for z in zombies.duplicate():
+		if z.indoor:
+			if not z.dead:
+				st.dead.append(z.get_meta("spot"))
+			remove_zombie(z)
+	room_state[i] = st
+	loot.resize(town_loot_n)
+	interior.free_all()
+	interior = null
+	cam.limit_left = cam_limits[0]
+	cam.limit_top = cam_limits[1]
+	cam.limit_right = cam_limits[2]
+	cam.limit_bottom = cam_limits[3]
+	_move_party(push_out(door_l.pos + Vector2(0, 6), hero.radius))
+	edge_rect.visible = true
+	fade = 1.0
+	door_l = null
+
+
+# Rook, and the survivor if they're following, to a new spot (through a door)
+func _move_party(p: Vector2) -> void:
+	hero.wpos = p
+	hero.goto_path = PackedVector2Array()
+	goto_mark = Vector2.INF
+	hero.sync()
+	cam_smooth = iso(p)
+	cam.position = cam_smooth
+	if survivor != null and survivor.state == "follow":
+		survivor.wpos = push_out(p + Vector2(-8, 4), survivor.radius)
+		survivor.path = PackedVector2Array()
+		survivor.sync()
+
+
+func _update_interior(delta: float) -> void:
+	fade = maxf(0.0, fade - delta * 2.5)
+	if survivor != null:
+		survivor.tick(delta)
+		if survivor.state == "follow" and in_base(survivor.wpos) and not quests.task().get("type", "") in ["enter", "rescue", "escort"]:
+			survivor.state = "home"  # safe: they stay at the base
+	if interior != null and hero.wpos.y > interior.bounds.end.y + 1.0:
+		leave()
+
+
+# where the dead last saw Rook: the door he went in by while he's inside
+func hero_seen_pos() -> Vector2:
+	return door_l.pos if interior != null else hero.wpos
+
+
+func zombie_woke(z) -> void:
+	groan(z.wpos, 0.8)
+	shake = maxf(shake, 0.5)
+	fx.append({"type": "text", "pos": z.wpos, "text": "!", "t": 0.0, "life": 1.0})
+
+
+func survivor_died() -> void:
+	show_msg("The survivor is dead.")
+	_quest_event("survivor_dead", {})
+	survivor.queue_free()
+	survivor.ghost.queue_free()
+	survivor = null
+
+
+# the door of the building the rescue sends Rook into
+func _rescue_door() -> Vector2:
+	for t in quests.cur.get("tasks", []):
+		if t.type == "enter":
+			return t.pos
+	return Vector2.INF
 var town_id := 1  # which town layout the map was exported from; saves from another layout skip loot  # updated every frame
 
 
@@ -1534,6 +1920,9 @@ func push_out(p: Vector2, rad: float) -> Vector2:
 		p = _push(p, rad, r)
 	for b in barricades:
 		p = _push(p, rad, b.rect)
+	if interior != null:
+		for r in interior.solids:
+			p = _push(p, rad, r)
 	return p
 
 
@@ -1633,8 +2022,16 @@ func _update_lights() -> void:
 		l.light.energy = e
 		l.light.visible = e > 0.01
 	hero.flash.energy = 1.3 * nk
+	flame_mat.set_shader_parameter("t", time)
+	smoke_mat.set_shader_parameter("t", time)
 	# the flashlight only works at night and in the last 20 s of dusk; daylight switches it off
 	light_ok = is_night or DAY_LEN - phase_t < 20.0
+	if interior != null:  # indoors it's dark at any hour; the windows let a little day in
+		var dl := clampf((lum - 0.25) / 0.5, 0.0, 1.0)
+		ambient.color = interior.ambient(dl)
+		interior.update_lights(time, dl)
+		hero.flash.energy = 1.3
+		light_ok = true
 	if not light_ok:
 		hero.light_on = false
 	hero.flash.visible = not hero.dead and hero.light_on
@@ -1801,6 +2198,10 @@ func _process(delta: float) -> void:
 			# click (or hold) to walk there; clicking a supply spot walks to it; searching is always E
 			goto_t = 0.25
 			var target := mouse_world()
+			var on_map = _minimap_pick() if Input.is_action_just_pressed("goto") else null
+			if on_map != null:
+				target = on_map
+				goto_t = 99.0  # the minimap scrolls as he walks: one click, one place
 			var l = loot_near(target)
 			if l != null:
 				target = l.pos
@@ -1831,7 +2232,7 @@ func _process(delta: float) -> void:
 				spawn_zombie(sp + Vector2(randf_range(-20, 20), randf_range(-20, 20)), _pick_type(), true)
 	else:
 		spawn_cd -= delta
-		if _alive_count() < 22 and spawn_cd <= 0.0:
+		if _alive_count() < roundi(22 * df("count")) and spawn_cd <= 0.0:
 			spawn_cd = 2.0
 			spawn_zombie(_spawn_point_day(), "walker" if randf() < 0.8 else "crawler")
 
@@ -1839,7 +2240,8 @@ func _process(delta: float) -> void:
 		melee_block = false
 	hero.tick(delta)
 	hugging = not hero.dead and _hugging_building()
-	_quest_event("tick", {"pos": hero.wpos, "in_base": in_base(hero.wpos), "riding": hero.riding != null, "scrap": scrap, "meds": meds,
+	_update_interior(delta)
+	_quest_event("tick", {"pos": hero.wpos, "in_base": in_base(hero.wpos), "survivor_home": survivor != null and survivor.state == "follow" and in_base(survivor.wpos), "riding": hero.riding != null, "scrap": scrap, "meds": meds,
 		"chased": zombies.any(func(z): return not z.dead and z.chasing)})
 	for z in zombies.duplicate():
 		z.tick(delta)
@@ -1853,6 +2255,10 @@ func _process(delta: float) -> void:
 		f.t += delta
 	fx = fx.filter(func(f): return f.t < f.life)
 	msg_t -= delta
+	if not cheer.is_empty():
+		cheer.t += delta
+		if cheer.t >= CHEER_LEN:
+			cheer = {}
 	_update_lights()
 	_update_hud()
 	fx_node.queue_redraw()
@@ -1878,6 +2284,10 @@ func _separate() -> void:
 				a.wpos = hero.wpos + dh.normalized() * mh
 
 
+func df(k: String) -> float:
+	return DIFF[quests.diff][k]
+
+
 func _alive_count() -> int:
 	return zombies.filter(func(z): return not z.dead).size()
 
@@ -1885,7 +2295,7 @@ func _alive_count() -> int:
 func _start_night() -> void:
 	is_night = true
 	phase_t = 0.0
-	spawn_total = 24 + 14 * (day - 1)
+	spawn_total = roundi((24 + 14 * (day - 1)) * df("count"))
 	spawn_left = spawn_total
 	spawn_cd = 2.0
 	show_msg("Night %d. They're coming. Hold the base." % day)
@@ -1896,9 +2306,11 @@ func _start_day() -> void:
 	is_night = false
 	phase_t = 0.0
 	day += 1
+	room_state.clear()  # buildings restock, and new dead wander in
 	for l in loot:
 		l.searched = false
 		l.erase("items")
+		l.erase("opened")  # restocked: searching it counts again
 	show_msg("Dawn. You survived night %d. The town has been restocked." % (day - 1))
 	_quest_event("dawn", {"core_frac": core_hp / CORE_MAX})
 	save_game()
@@ -1962,7 +2374,7 @@ func remove_zombie(z) -> void:
 
 func on_zombie_died(z) -> void:
 	kills += 1
-	_quest_event("kill", {"zombie": z.kind, "weapon": z.last_weapon})
+	_quest_event("kill", {"zombie": z.kind, "weapon": z.last_weapon, "night": is_night, "shrieked": z.shrieked})
 	blood(z.wpos, 6)
 	if z.kind == "bloater":
 		explode(z.wpos, 30.0, 30.0)
@@ -1998,6 +2410,7 @@ func noise(p: Vector2, r: float, gunfire := false) -> void:
 	# Crouched or crawling, Rook's noises go unheard; only gunfire still carries.
 	if hero.stance != 0 and not gunfire:
 		return
+	r *= df("sense")
 	for z in zombies:
 		if z.dead or z.wpos.distance_to(p) >= r or z.target is Dictionary:
 			continue
@@ -2014,7 +2427,7 @@ func raycast_zombie(o: Vector2, d: Vector2, rng: float) -> Dictionary:
 	# bullets stop at the first building wall; the result has "t" (and "z" only if a zombie was hit)
 	var best := {}
 	var bt := rng
-	for r in building_rects:
+	for r in building_rects + (interior.walls if interior != null else []):
 		var wt := _ray_rect(o, d, r)
 		if wt < bt:
 			bt = wt
@@ -2059,7 +2472,7 @@ func blood(p: Vector2, n: int) -> void:
 
 
 func damage_core(d: float) -> void:
-	core_hp -= d
+	core_hp -= d * df("core")
 	if core_hp <= 0.0:
 		core_hp = 0.0
 		end_game("The generator is destroyed. The base has fallen.")
@@ -2093,12 +2506,19 @@ func in_base(p: Vector2) -> bool:
 
 func _quest_world() -> Dictionary:
 	var places := {}
-	for l in loot:
+	for l in loot.slice(0, town_loot_n):
 		var k: String = l.get("kind", "")
 		if not places.has(k):
 			places[k] = []
 		places[k].append(l.pos)
-	return {"places": places}
+	return {"places": places, "base": BASE_AREA.get_center()}
+
+
+const DUSK_LEN := 180.0  # the last stretch of daylight that counts as dusk for quests (s)
+
+
+func _is_dusk() -> bool:
+	return is_night or DAY_LEN - phase_t <= DUSK_LEN
 
 
 func _quest_save() -> void:
@@ -2114,15 +2534,13 @@ func _quest_load() -> void:
 	quests = Quests.from_dict(d if d is Dictionary else {})
 
 
-func _quest_next(lead := "") -> void:
+func _quest_next(announce := true) -> void:
 	# roll the next quest; seeded from the deal so the same slot rolls the same quest again
 	var rng := RandomNumberGenerator.new()
 	rng.seed = quests.seed_val + quests.done * 7919
 	quests.start_next(_quest_world(), rng)
-	if not quests.cur.is_empty():
-		show_msg(lead + "New quest: %s. %s." % [quests.cur.name, quests.task().text])
-	elif lead != "":
-		show_msg(lead + "Every quest is done.")
+	if announce and not quests.cur.is_empty():
+		show_msg("New quest: %s. %s." % [quests.cur.name, quests.task().text])
 
 
 func _quest_begin() -> void:
@@ -2131,6 +2549,7 @@ func _quest_begin() -> void:
 		var rng := RandomNumberGenerator.new()
 		rng.seed = randi()
 		quests.deal(rng)
+		quests.diff = new_diff
 		_quest_next()
 	elif quests.cur.is_empty() and not quests.all_done():
 		_quest_next()
@@ -2142,27 +2561,42 @@ func _quest_event(kind: String, d: Dictionary) -> void:
 		return
 	var qname: String = quests.cur.name
 	var level: String = quests.cur.level
+	var pays := quests.reward(level)
 	match quests.event(kind, d):
 		"task":
 			show_msg("Task done. Next: %s." % quests.task().text)
 			_quest_save()
 		"quest":
-			_quest_next("Quest done: %s  +%d points.  " % [qname, Quests.POINTS[level]])
+			_quest_next(false)
+			_celebrate(qname, level, pays)
 			_quest_save()
 		"fail":
 			quest_fail = true
+			quest_fail_ms = Time.get_ticks_msec()
+			sfx("quest_fail", hero.wpos, -3.0)
+			if pad_active:
+				Input.start_joy_vibration(0, 0.35, 0.0, 0.6)
 
 
-func _slot_points(i: int) -> int:
+func _slot_quests(i: int) -> Dictionary:
 	var d = JSON.parse_string(FileAccess.get_file_as_string(_quest_path(i))) if FileAccess.file_exists(_quest_path(i)) else null
-	return int(d.get("points", 0)) if d is Dictionary else 0
+	return d if d is Dictionary else {}
 
 
 var quest_fail_sel := 0
 var quest_fail_rows: Array = []
+var quest_fail_ms := -100000  # when it failed; the game stands still meanwhile, so this runs on the real clock
+const FAIL_CHOICE := 2.0  # the two choices come up (and take input) after this long (s), so a click meant for a fight can't pick one
+const FAIL_WORDS := {  # by the task that failed
+	"home": "Night fell before you made it back, %s.",
+	"survive": "The night took too much, %s.",
+	"rescue": "They were waiting for you, %s.",
+	"escort": "They almost made it home, %s."}
 
 
 func _quest_fail_tick() -> void:
+	if Time.get_ticks_msec() - quest_fail_ms < FAIL_CHOICE * 1000.0:
+		return
 	if Input.is_action_just_pressed("nav_left") or Input.is_action_just_pressed("nav_right") or Input.is_action_just_pressed("nav_up") or Input.is_action_just_pressed("nav_down"):
 		quest_fail_sel = 1 - quest_fail_sel
 	if save_info == null:
@@ -2179,20 +2613,48 @@ func _quest_fail_tick() -> void:
 				_quest_fail_pick(r[1])
 
 
+# the quest done celebration's sad twin: the colour drains out, the letters sag, ash falls
 func _draw_quest_fail(vp: Vector2) -> void:
 	var c: Control = hud.ctl
-	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.45))
-	var W := 280.0
-	var r := Rect2(((vp - Vector2(W, 96)) / 2.0).floor(), Vector2(W, 96))
-	c.draw_style_box(_sb(C_PANEL, C_RED), r)
-	var t := quests.task()
-	_t(r.position + Vector2(0, 20), "TASK FAILED", 10, C_RED, HORIZONTAL_ALIGNMENT_CENTER, W)
-	_t(r.position + Vector2(0, 36), str(t.get("text", "")) + ".", 7, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, W)
-	_t(r.position + Vector2(0, 48), "Go back to your last save, or start %s over." % str(quests.cur.get("name", "the quest")), 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
+	var t := (Time.get_ticks_msec() - quest_fail_ms) / 1000.0
+	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.03, 0.04, 0.07, 0.72 * clampf(t / 0.9, 0.0, 1.0)))
+	# ash drifting down the whole screen (worked out from t, nothing stored)
+	for i in 70:
+		var r1 := fposmod(sin(i * 12.9898) * 43758.5453, 1.0)
+		var r2 := fposmod(sin(i * 78.233) * 12543.123, 1.0)
+		var p := Vector2(r1 * vp.x + sin(t * 0.7 + i) * 9.0, fposmod(r2 * vp.y + t * (9.0 + 12.0 * r1), vp.y))
+		c.draw_rect(Rect2(p.floor(), Vector2(1, 1) if i % 3 else Vector2(2, 2)), Color(0.72, 0.74, 0.78, (0.3 + 0.45 * r2) * clampf(t / 1.5, 0.0, 1.0)))
+	var W := 300.0
+	var H := 132.0
+	var a0 := clampf(t / 0.6, 0.0, 1.0)
+	var box := Rect2(((vp - Vector2(W, H)) / 2.0).floor(), Vector2(W, H))
+	var worn := Color(0.62, 0.3, 0.27)  # the usual red, drained
+	c.draw_style_box(_sb(Color(C_PANEL, 0.92 * a0), Color(worn, 0.8 * a0)), box)
+	# the title: letters settle one by one, then sink and lean, each its own amount
+	var title := "QUEST FAILED"
+	var x := vp.x / 2.0 - ui_font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	for i in title.length():
+		var cw := ui_font.get_string_size(title[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		var a := clampf((t - 0.2 - 0.07 * i) / 0.5, 0.0, 1.0)
+		var sag := ease(clampf((t - 1.1 - 0.05 * i) / 1.2, 0.0, 1.0), -2.0)
+		var own := fposmod(sin(i * 4.7 + 1.3) * 917.3, 1.0)
+		var at := Vector2(x + cw, box.position.y + 34 - 5.0 * (1.0 - a) + sag * (1.0 + 4.0 * own))
+		for pass_ in [[Vector2(2, 2), Color(0, 0, 0, 0.9 * a)], [Vector2.ZERO, Color(worn.lightened(0.18), a)]]:
+			c.draw_set_transform(at + pass_[0], sag * (own - 0.5) * 0.22, Vector2(2, 2))
+			c.draw_string(ui_font, Vector2(-cw / 2.0, 0), title[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, pass_[1])
+		x += cw * 2.0
+	c.draw_set_transform(Vector2.ZERO)
+	# which quest, what was lost, and a little hope
+	var words: String = FAIL_WORDS.get(quests.task().get("type", ""), "Not this time, %s.") % player_name.strip_edges()
+	_t(box.position + Vector2(0, 58), str(quests.cur.get("name", "")), 8, Color(C_TEXT, clampf((t - 0.9) / 0.4, 0.0, 1.0)), HORIZONTAL_ALIGNMENT_CENTER, W)
+	_t(box.position + Vector2(0, 73), words, 8, Color(C_MUTE.lightened(0.15), clampf((t - 1.2) / 0.4, 0.0, 1.0)), HORIZONTAL_ALIGNMENT_CENTER, W)
+	_t(box.position + Vector2(0, 87), "The points you earned are still yours.", 7, Color(C_MUTE, clampf((t - 1.5) / 0.4, 0.0, 1.0)), HORIZONTAL_ALIGNMENT_CENTER, W)
 	quest_fail_rows.clear()
+	if t < FAIL_CHOICE:
+		return
 	for i in 2:
 		var off := i == 0 and save_info == null
-		var b := Rect2(r.position + Vector2(20 + i * (W - 40) / 2.0 + 4 * i, 62), Vector2((W - 48) / 2.0, 22))
+		var b := Rect2(box.position + Vector2(20 + i * (W - 40) / 2.0 + 4 * i, 99), Vector2((W - 48) / 2.0, 22))
 		var sel := i == quest_fail_sel
 		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if sel else C_PANEL, C_AMBER if sel else C_EDGE, 3), b)
 		_t(b.position + Vector2(0, 15), ["LOAD LAST SAVED", "RESTART QUEST"][i], 8, C_MUTE if off else (C_TEXT if sel else C_MUTE), HORIZONTAL_ALIGNMENT_CENTER, b.size.x)
@@ -2204,8 +2666,23 @@ func _quest_target() -> Variant:
 	var t := quests.task()
 	if t.is_empty():
 		return null
+	var target = _quest_target_town(t)
+	if interior != null and target != null and not interior.bounds.grow(20.0).has_point(target):
+		return interior.exit_pos  # the way there starts back out the door
+	return target
+
+
+func _quest_target_town(t: Dictionary) -> Variant:
+	if t.type == "rescue":
+		return survivor.wpos if survivor != null else _rescue_door()
+	if t.type == "escort":
+		return BASE_AREA.get_center() if interior == null else interior.exit_pos
 	if t.has("pos") and t.pos != Vector2.ZERO:
 		return t.pos
+	if t.type == "reach_all":
+		var left: Array = quests.unvisited()
+		left.sort_custom(func(a, b): return hero.wpos.distance_to(a) < hero.wpos.distance_to(b))
+		return left[0] if not left.is_empty() else null
 	if t.type == "search":
 		# the nearest spot of that kind still to search (or the nearest of the kind, if all are done till dawn)
 		var best = null
@@ -2229,22 +2706,9 @@ func _quest_target() -> Variant:
 	return null
 
 
-func _draw_quest(vp: Vector2) -> void:
-	if demo or quests.order.is_empty():
-		return
-	var c: Control = hud.ctl
-	var r := Rect2(8, 76, 184, 36)
-	c.draw_style_box(_sb(C_PANEL, C_EDGE), r)
-	var x := r.position.x + 8
-	_t(Vector2(x, r.position.y + 13), "%d pts" % quests.points, 7, C_AMBER, HORIZONTAL_ALIGNMENT_RIGHT, 168)
-	if quests.cur.is_empty():
-		_t(Vector2(x, r.position.y + 13), "QUESTS DONE", 7, C_AMBER)
-		_t(Vector2(x, r.position.y + 27), "Every quest in this town is finished.", 6, C_MUTE)
-		return
-	var t := quests.task()
-	_t(Vector2(x, r.position.y + 13), "%s  %d/%d" % [str(quests.cur.name).to_upper(), int(quests.cur.step) + 1, quests.cur.tasks.size()], 7, C_AMBER)
+func _quest_line(t: Dictionary) -> String:
 	var line: String = t.text
-	if int(t.get("n", 1)) > 1 and t.type in ["search", "kill", "kill_with", "build"]:
+	if int(t.get("n", 1)) > 1 and t.type in ["search", "kill", "kill_with", "kill_each", "reach_all", "build"]:
 		line += "  %d/%d" % [int(quests.cur.prog), int(t.n)]
 	elif t.type == "collect":
 		line += "  %d/%d" % [mini(scrap if t.res == "scrap" else meds, int(t.n)), int(t.n)]
@@ -2253,11 +2717,36 @@ func _draw_quest(vp: Vector2) -> void:
 		line += " (riot zombies come out from night 2)"
 	elif z in ["runner", "bloater", "riot"] and not is_night:
 		line += " (they come out at night)"
+	if t.type == "kill_each":
+		line = "Kill one of each: " + ", ".join(quests.missing())
+	if t.get("when", "") == "dusk" and not _is_dusk():
+		line += " (3 min before night)"
+	elif t.get("when", "") == "night" and not is_night:
+		line += " (wait for night)"
 	if t.type == "search" and not loot.any(func(l): return l.get("kind", "") in t.kinds and not l.searched):
 		line += " (restocks at dawn)"
 	if t.type == "reach_unseen" and quests.cur.get("spoiled", false):
 		line = "Spotted. Lose them, then come back."
-	_t(Vector2(x, r.position.y + 27), line, 6, C_TEXT)
+	return line
+
+
+func _draw_quest(vp: Vector2) -> void:
+	if demo or quests.order.is_empty():
+		return
+	var c: Control = hud.ctl
+	var t := quests.task()
+	var line := "Every quest in this town is finished." if t.is_empty() else _quest_line(t)
+	var lines := _wrap(line, 6, 168.0)
+	var r := Rect2(8, 76, 184, 25 + 11 * lines.size())  # as wide as the stat panel above; a long task makes it taller
+	c.draw_style_box(_sb(C_PANEL, C_EDGE), r)
+	var x := r.position.x + 8
+	_t(Vector2(x, r.position.y + 13), "%d pts" % quests.points, 7, C_AMBER, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 16)
+	for i in lines.size():
+		_t(Vector2(x, r.position.y + 27 + 11 * i), lines[i], 6, C_MUTE if t.is_empty() else C_TEXT)
+	if t.is_empty():
+		_t(Vector2(x, r.position.y + 13), "QUESTS DONE", 7, C_AMBER)
+		return
+	_t(Vector2(x, r.position.y + 13), "%s  %d/%d" % [str(quests.cur.name).to_upper(), int(quests.cur.step) + 1, quests.cur.tasks.size()], 7, C_AMBER)
 	# marker: on screen, a ring on the ground and a badge with the task's icon above it;
 	# off screen, the badge sits on the screen edge with a notch toward the place and the distance under it
 	var target = _quest_target()
@@ -2299,14 +2788,27 @@ func _mini(p: Vector2, r: Rect2) -> Vector2:
 	return (r.position + q * r.size).floor()
 
 
+func _mini_box(vp: Vector2) -> Rect2:
+	var W := 164.0
+	return Rect2(vp.x - 8 - W, 76, W, floorf(W * map_info.h / map_info.w) + 8)
+
+
+# the place in town under the cursor when it's on the minimap, else null
+func _minimap_pick() -> Variant:
+	var r := _mini_box(hud.ctl.size).grow(-4)
+	var m: Vector2 = hud.ctl.get_local_mouse_position()
+	if not minimap_on or interior != null or not r.has_point(m):
+		return null
+	var q := (m - r.position) / r.size * mini_src.size + mini_src.position
+	return walk_clamp(to_world(q - Vector2(map_info.ox, map_info.oy)))
+
+
 func _draw_minimap(vp: Vector2) -> void:
 	# the town around Rook, top-right under the clock: base, quest place, what the camera shows, Rook
 	var c: Control = hud.ctl
-	var W := 164.0
-	var H := floorf(W * map_info.h / map_info.w)
-	var box := Rect2(vp.x - 8 - W, 76, W, H + 8)
+	var box := _mini_box(vp)
 	c.draw_style_box(_sb(C_PANEL, C_EDGE), box)
-	var r := Rect2(box.position + Vector2(4, 4), Vector2(W - 8, H))
+	var r := box.grow(-4)
 	var full := Vector2(map_info.w, map_info.h)
 	var size := full * MINI_SPAN
 	var ctr := iso(hero.wpos) + Vector2(map_info.ox, map_info.oy)
@@ -2347,7 +2849,7 @@ func _task_icon(t: Dictionary) -> String:
 	match t.get("type", ""):
 		"search":
 			return "crate"
-		"kill", "kill_with":
+		"kill", "kill_with", "kill_each":
 			return "kills"
 		"collect":
 			return t.get("res", "scrap")
@@ -2380,6 +2882,10 @@ func _quest_fail_pick(i: int) -> void:
 	quests.restart_quest()
 	_quest_save()
 	quest_fail = false
+	if survivor != null:  # the rescue starts over: they're back in hiding (or simply gone)
+		survivor.ghost.queue_free()
+		survivor.queue_free()
+		survivor = null
 	if not quests.cur.is_empty():
 		show_msg("%s starts over. %s." % [quests.cur.name, quests.task().text])
 
@@ -2395,7 +2901,7 @@ func loot_near(p: Vector2):
 	if is_night:
 		return null
 	for l in loot:
-		if not l.searched and l.pos.distance_to(p) < 16.0:
+		if not l.searched and not l.get("door", false) and l.pos.distance_to(p) < 16.0:
 			return l
 	return null
 
@@ -2407,13 +2913,14 @@ func loot_items(l: Dictionary) -> Dictionary:
 		# themed places: police stations, the jail and gun shops hold more rounds, pharmacies and fire stations more meds, gas stations, garages and hardware more scrap
 		var am := 2 if k in ["police", "jail", "gun"] else 1
 		var sc := 2 if k in ["gas", "garage", "hardware"] else 1
-		var md := 0.8 if k in ["pharmacy", "fire"] else 0.3
-		var it := {"ammo": randi_range(6, 18) * am, "scrap": randi_range(5, 15) * sc, "meds": 1 if randf() < md else 0, "shells": 0, "shotgun": false}
+		var md := 0.95 if k == "hospital" else (0.8 if k in ["pharmacy", "fire"] else 0.3)
+		var lt := df("loot")
+		var it := {"ammo": roundi(randi_range(6, 18) * am * lt), "scrap": roundi(randi_range(5, 15) * sc * lt), "meds": 1 if randf() < md * lt else 0, "shells": 0, "shotgun": false}
 		# the shotgun turns up in roughly one search in five (guaranteed by the 7th); after that, shells do
 		if not hero.has_shotgun and (randf() < 0.2 or searches_done >= 6):
 			it.shotgun = true
 		elif hero.has_shotgun and randf() < (0.9 if am == 2 else 0.5):
-			it.shells = randi_range(2, 6)
+			it.shells = roundi(randi_range(2, 6) * lt)
 		l["items"] = it
 	return l.items
 
@@ -2452,9 +2959,11 @@ func collect(l: Dictionary) -> void:
 	if left:
 		txt += "  BAG FULL"
 		show_msg("Bag full. The rest stays here: use scrap on barricades or meds to make room.")
+	if l.get("room", false) and interior != null and interior.caches.all(func(c): return c.searched):
+		door_l.searched = true  # emptied: the door's marker goes out till dawn
 	if first:
 		searches_done += 1
-		_quest_event("search", {"kind": l.get("kind", "")})
+		_quest_event("search", {"kind": l.get("kind", ""), "dusk": _is_dusk()})
 	fx.append({"type": "text", "pos": l.pos, "text": txt, "t": 0.0, "life": 2.0})
 	_loot_noise(l, 15.0 + 40.0 * loot_loudness(it))
 
@@ -2602,12 +3111,17 @@ func _add_barricade(c: Vector2, vertical: bool, hp: float) -> void:
 	var props: Array = JSON.parse_string(FileAccess.get_file_as_string("res://assets/props/props.json"))
 	var p: Dictionary = props[i]
 	var s := _prop_sprite("res://assets/props/p%d.png" % i, Vector2(p.ax, p.ay), c)
+	# draw order: behind a wall or fence it's on the far side of, in front of one it's on the near side of
+	var dy := sort_y(c) - s.position.y
+	s.position.y += dy
+	s.offset.y -= dy
 	s.light_mask = 2
 	world_node.add_child(s)
 	var sh := _prop_sprite("res://assets/props/p%d_sh.png" % i, Vector2(p.ax, p.ay), c)
 	shadow_node.add_child(sh)
 	var b := {"rect": r, "hp": hp, "spr": s, "sh": sh, "c": c, "v": vertical}
 	barricades.append(b)
+	thin_props.append({"r": r, "sy": s.position.y, "x": not vertical, "bar": b})  # characters sort past it like a wall
 	for cc in _cells_of(r):
 		astar.set_point_weight_scale(cc, 30.0)
 
@@ -2628,6 +3142,7 @@ func damage_barricade(b: Dictionary, d: float) -> void:
 	b.hp -= d
 	if b.hp <= 0.0:
 		barricades.erase(b)
+		thin_props = thin_props.filter(func(t): return t.get("bar") != b)
 		b.spr.queue_free()
 		b.sh.queue_free()
 		for cc in _cells_of(b.rect):
@@ -2702,7 +3217,8 @@ func _update_lock() -> void:
 	if valid and lock_manual:
 		return
 	lock_manual = false
-	lock_target = _nearest_zombie(hero.wpos, 200.0)
+	# held a little farther out than it starts, so a zombie at the edge doesn't make him flick back and forth
+	lock_target = _nearest_zombie(hero.wpos, LOCK_RANGE + (15.0 if valid else 0.0))
 
 
 func _mouse_on_hero() -> bool:
@@ -2785,10 +3301,6 @@ func _draw_fx() -> void:
 				var p := iso(l.pos) + Vector2(0, -10 + 2.0 * sin(time * 3.0))
 				fx_node.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -3), p + Vector2(3, 0), p + Vector2(0, 3), p + Vector2(-3, 0)]), Color(1, 0.8, 0.25))
 	var spot = loot_near(hero.wpos)
-	if spot == null and hero.riding == null and not game_over and bike_near(hero.wpos) != null:
-		fx_node.draw_string(font, iso(hero.wpos) + Vector2(-40, -30), ("A" if pad_active else "E") + "  Ride bike", HORIZONTAL_ALIGNMENT_CENTER, 80, 8, C_AMBER)
-	elif hero.riding != null and not game_over and time < ride_hint_until:
-		fx_node.draw_string(font, iso(hero.wpos) + Vector2(-40, -34), ("A" if pad_active else "E") + "  Get off", HORIZONTAL_ALIGNMENT_CENTER, 80, 8, C_MUTE)
 	if spot != null and not game_over:
 		var hp := iso(hero.wpos)
 		if hero.search_t > 0.0:
@@ -2860,11 +3372,11 @@ func _build_hud() -> void:
 	cl.add_child(hud.ctl)
 	hud.ctl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.ctl.draw.connect(_draw_hud)
-	hud.msg = _label(cl, 11, Control.PRESET_CENTER_TOP, HORIZONTAL_ALIGNMENT_CENTER, Vector2(0, 80))
-	hud.msg.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	hud.msg = _label(cl, 11, Control.PRESET_TOP_LEFT, HORIZONTAL_ALIGNMENT_CENTER, Vector2.ZERO)
+	hud.msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	# a panel in the HUD style, so messages read on bright ground by day and in the dark
 	var msb := _sb(Color(C_PANEL, 0.92), C_EDGE)
-	msb.set_content_margin_all(px(5))
+	msb.set_content_margin_all(3)
 	msb.content_margin_left = px(10)
 	msb.content_margin_right = px(10)
 	hud.msg.add_theme_stylebox_override("normal", msb)
@@ -2900,9 +3412,16 @@ func _label(parent: Node, size: int, preset: int, align: int, margin: Vector2) -
 
 func _update_hud() -> void:
 	# modals own the screen: no messages or game-over text on top of them
-	hud.msg.visible = msg_t > 0.0 and not home and not paused and not show_help and not inv_open and not game_over
+	hud.msg.visible = msg_t > 0.0 and not home and not paused and not show_help and not inv_open and not game_over and not quest_fail
 	hud.over.visible = false  # game over is drawn in _draw_game_over
 	hud.msg.modulate.a = clampf(msg_t, 0.0, 1.0)
+	if hud.msg.visible:
+		# in the gap between the stat panel and the clock, wrapped to fit it, under the building's name when inside
+		var x0 := 8.0 + 184.0 + 6.0
+		var x1: float = hud.ctl.size.x - 8.0 - 164.0 - 6.0
+		var w := minf(_tw(hud.msg.text, 11) + 18.0, x1 - x0)
+		hud.msg.size = Vector2(w, 0)
+		hud.msg.position = Vector2(floorf((x0 + x1 - w) / 2.0), 8.0 if interior == null else 26.0)
 	hud.ctl.queue_redraw()
 
 
@@ -2934,6 +3453,18 @@ func _t(p: Vector2, s: String, size: int, c: Color, align := HORIZONTAL_ALIGNMEN
 
 func _tw(s: String, size: int) -> float:
 	return ui_font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, px(size)).x
+
+
+# s broken at spaces into lines no wider than w
+func _wrap(s: String, size: int, w: float) -> Array:
+	var out := [""]
+	for word in s.split(" ", false):
+		var longer: String = (out[-1] + " " + word).strip_edges()
+		if out[-1] != "" and _tw(longer, size) > w:
+			out.append(word)
+		else:
+			out[-1] = longer
+	return out
 
 
 func _hbar(r: Rect2, k: float, c: Color) -> void:
@@ -3054,6 +3585,41 @@ func _draw_peek(vp: Vector2) -> void:
 	_t(Vector2(x0 + kw + 5, b.position.y + 11), lbl, 7, C_TEXT if hero.search_t > 0.0 else C_AMBER)
 
 
+# what E (A) does right here, as a chip under Rook: drawn on the HUD so night and dark rooms don't dim it
+func _use_prompt() -> Variant:
+	if game_over or home or inv_open or paused:
+		return null
+	if survivor_near(hero.wpos):
+		return ["Get them out", true]
+	var d = door_near(hero.wpos)
+	if d != null and hero.riding == null:
+		return ["Go inside the " + Quests.kind_name(d.kind), true]
+	if interior != null and hero.wpos.distance_to(interior.exit_pos) < 24.0:
+		return ["Walk out the door to leave", false]
+	if loot_near(hero.wpos) == null and hero.riding == null and bike_near(hero.wpos) != null:
+		return ["Ride bike", true]
+	if hero.riding != null and time < ride_hint_until:
+		return ["Get off", true]
+	return null
+
+
+func _draw_use_prompt() -> void:
+	var u = _use_prompt()
+	if u == null:
+		return
+	var c: Control = hud.ctl
+	var key: String = ("A" if pad_active else "E") if u[1] else ""
+	var kw := maxf(12.0, _tw(key, 7) + 8.0) + 5.0 if key != "" else 0.0
+	var w := kw + _tw(u[0], 8) + 14.0
+	var sp: Vector2 = get_viewport().get_canvas_transform() * iso(hero.wpos)
+	var r := Rect2((sp + Vector2(-w / 2.0, 14)).floor(), Vector2(w, 17))
+	c.draw_rect(Rect2(r.position + Vector2(2, 2), r.size), Color(0, 0, 0, 0.55))
+	c.draw_style_box(_sb(C_PANEL, C_AMBER if u[1] else C_EDGE), r)
+	if key != "":
+		_key(r.position + Vector2(7, 3), key)
+	_t(r.position + Vector2(7 + kw, 12), u[0], 8, C_TEXT if u[1] else C_MUTE)
+
+
 func _draw_hud() -> void:
 	var c: Control = hud.ctl
 	var vp := c.size
@@ -3065,6 +3631,7 @@ func _draw_hud() -> void:
 		return
 
 	_draw_peek(vp)
+	_draw_use_prompt()
 	# left: survivor
 	var L := Rect2(8, 8, 184, 64)
 	c.draw_style_box(_sb(C_PANEL, C_EDGE), L)
@@ -3129,12 +3696,22 @@ func _draw_hud() -> void:
 	var ix := hp.x - _tw("Controls", 7) - 30 - _tw("Inventory", 7)
 	_key(Vector2(ix - 26, hp.y), "LB" if pad_active else "Tab")
 	_t(Vector2(ix, hp.y + 8), "Inventory", 7, C_MUTE)
-	if not game_over and not home and not inv_open:
+	if not game_over and not home and not inv_open and not paused:
 		_draw_hotbar(vp)
-	if not game_over and minimap_on and not inv_open:
+	if not game_over and minimap_on and not inv_open and interior == null:
 		_draw_minimap(vp)  # the inventory takes the right half, where the minimap sits
 	if not game_over:
 		_draw_quest(vp)
+	if interior != null and not inv_open:
+		var nm: String = Quests.kind_name(interior.kind).to_upper()
+		var w := _tw(nm, 8) + 20
+		var r := Rect2((vp.x - w) / 2, 8, w, 16)
+		c.draw_style_box(_sb(C_PANEL, C_EDGE), r)
+		_t(r.position + Vector2(0, 11), nm, 8, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, w)
+	if not cheer.is_empty() and not (paused or inv_open or quest_fail or game_over):
+		_draw_cheer(vp)
+	if fade > 0.0:
+		c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, fade))
 	if inv_open:
 		_draw_inventory(vp)
 	if quest_fail and not paused and not game_over:
@@ -3143,6 +3720,88 @@ func _draw_hud() -> void:
 		_draw_pause(vp)
 	if game_over and not show_help:
 		_draw_game_over(vp)
+
+
+# ---------- quest done: the game cheers for the player ----------
+
+const CHEER_LEN := 5.0
+const PRAISE := {
+	"easy": ["Nice work, %s!", "You did it, %s!", "Good going, %s!"],
+	"medium": ["That's how it's done, %s!", "The base is proud of you, %s!", "Brilliant work, %s!"],
+	"hard": ["Unbelievable, %s! What a fight!", "They'll tell stories about you, %s!", "Nothing can stop you, %s!"]}
+const CONFETTI := [Color(0.95, 0.72, 0.25), Color(0.9, 0.35, 0.25), Color(0.45, 0.8, 0.6), Color(0.95, 0.92, 0.85), Color(0.5, 0.65, 0.95)]
+var cheer := {}  # {"t","name","pts","praise","next"} while it plays
+
+
+func _celebrate(qname: String, level: String, pts: int) -> void:
+	cheer = {"t": 0.0, "name": qname, "pts": pts, "praise": PRAISE[level].pick_random() % player_name.strip_edges(),
+		"next": "Every quest is done. This town is yours." if quests.cur.is_empty() else "Next quest: %s" % quests.cur.name}
+	sfx("quest", hero.wpos, -3.0)
+	if pad_active:
+		Input.start_joy_vibration(0, 0.2, 0.5, 0.35)
+
+
+# 0..1 with a springy overshoot
+func _pop(k: float) -> float:
+	k = clampf(k, 0.0, 1.0) - 1.0
+	return 1.0 + 2.7 * k * k * k + 1.7 * k * k
+
+
+func _draw_cheer(vp: Vector2) -> void:
+	# centred, in the space above Rook so a fight stays visible
+	var c: Control = hud.ctl
+	var t: float = cheer.t
+	var out := clampf((CHEER_LEN - t) / 0.4, 0.0, 1.0)  # fades and lifts away at the end
+	var W := maxf(250.0, maxf(_tw(cheer.praise, 8), _tw(cheer.next, 7)) + 24.0)
+	var top := 80.0 - 10.0 * (1.0 - out)
+	var mid := Vector2(vp.x / 2.0, top + 25)
+	# light rays turning slowly behind the title
+	for i in 12:
+		var a := TAU * i / 12.0 + t * 0.35
+		var ln := 105.0 * _pop(t / 0.5)
+		if ln > 1.0:
+			c.draw_colored_polygon(PackedVector2Array([mid, mid + Vector2.from_angle(a - 0.1) * ln, mid + Vector2.from_angle(a + 0.1) * ln]), Color(C_AMBER, 0.13 * out))
+	# the box opens out from its middle
+	var w := floorf(W * ease(clampf(t / 0.3, 0.0, 1.0), 0.3))  # no overshoot: the task panel and minimap are right beside it
+	var box := Rect2(floorf(mid.x - w / 2.0), top, w, 86)
+	c.draw_style_box(_sb(Color(C_PANEL, 0.88 * out), Color(C_AMBER, 0.9 * out)), box)
+	# the title: letters spring in one by one, then ride a small wave, with a glint running across
+	var title := "QUEST DONE!"
+	var x := mid.x - ui_font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	for i in title.length():
+		var cw := ui_font.get_string_size(title[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		var s := 2.0 * _pop((t - 0.12 - 0.045 * i) / 0.3)
+		if s > 0.05 and t > 0.12 + 0.045 * i:
+			var wave := roundf(sin(t * 5.0 - i * 0.55) * 1.6) if t > 0.9 else 0.0
+			var at := Vector2(x + cw, mid.y + 12 + wave)
+			var glint := clampf(1.0 - absf(fmod(t, 1.6) * 14.0 - 2.0 - i) / 1.5, 0.0, 1.0)
+			for pass_ in [[Vector2(2, 2), Color(0, 0, 0, 0.9 * out)], [Vector2.ZERO, Color(C_AMBER.lightened(0.15 + 0.7 * glint), out)]]:
+				c.draw_set_transform(at + pass_[0], 0.0, Vector2(s, s))
+				c.draw_string(ui_font, Vector2(-cw / 2.0, 0), title[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, pass_[1])
+		x += cw * 2.0
+	c.draw_set_transform(Vector2.ZERO)
+	# which quest, the points counting up, a word of praise, then what's next
+	var a1 := clampf((t - 0.75) / 0.25, 0.0, 1.0) * out
+	var pts := int(round(cheer.pts * clampf((t - 0.85) / 0.7, 0.0, 1.0)))
+	var tail := "   +%d points" % pts
+	var full: float = _tw(cheer.name + "   +%d points" % cheer.pts, 8)
+	_t(Vector2(mid.x - full / 2.0, top + 52), cheer.name, 8, Color(C_TEXT, a1))
+	_t(Vector2(mid.x - full / 2.0 + _tw(cheer.name, 8), top + 52), tail, 8, Color(C_AMBER.lightened(0.5 if t > 1.55 and t < 1.75 else 0.0), a1))
+	_t(Vector2(mid.x - W / 2.0, top + 66), cheer.praise, 8, Color(C_TEXT, clampf((t - 1.2) / 0.25, 0.0, 1.0) * out), HORIZONTAL_ALIGNMENT_CENTER, W)
+	_t(Vector2(mid.x - W / 2.0, top + 79), cheer.next, 7, Color(C_MUTE, clampf((t - 2.0) / 0.3, 0.0, 1.0) * out), HORIZONTAL_ALIGNMENT_CENTER, W)
+	# confetti: two bursts from the box's sides, falling and fluttering (worked out from t, nothing stored)
+	for i in 90:
+		var side := -1.0 if i % 2 == 0 else 1.0
+		var tt := t - 0.15 - (0.9 if i % 3 == 0 else 0.0)
+		if tt <= 0.0:
+			continue
+		var r1 := fposmod(sin(i * 12.9898) * 43758.5453, 1.0)
+		var r2 := fposmod(sin(i * 78.233) * 12543.123, 1.0)
+		var v := Vector2(-side * (r1 * 170.0 - 45.0), -70.0 - 100.0 * r2)
+		var p := Vector2(mid.x + side * W / 2.0, top + 50) + v * (1.0 - exp(-tt * 1.8)) / 1.8 + Vector2(sin(tt * 5.0 + i) * 4.0, 26.0 * tt * tt * (0.6 + 0.6 * r1))
+		var flip := absf(cos(tt * (5.0 + 5.0 * r2) + i))
+		var life := clampf((3.0 + r2 - tt) / 0.6, 0.0, 1.0) * out
+		c.draw_rect(Rect2(p.floor(), Vector2(3, 1 + roundf(2.0 * flip))), Color(CONFETTI[i % CONFETTI.size()], life))
 
 
 func _draw_game_over(vp: Vector2) -> void:
@@ -3473,7 +4132,7 @@ func _draw_controls(vp: Vector2) -> void:
 	const HEAD := 13.0
 	const GAP := 9.0
 	const TOP := 86.0  # title and tabs, the keyboard / controller switch
-	# three columns: move & fight | survive | camera + game; sized for the wider/taller of both tabs
+	# three columns: move & fight | survive | camera + game; always sized for both tabs, so switching never moves or resizes anything
 	var col_of := func(si: int) -> int: return mini(si, 2)
 	var key_w := [0.0, 0.0, 0.0]
 	var txt_w := [0.0, 0.0, 0.0]
@@ -3487,8 +4146,7 @@ func _draw_controls(vp: Vector2) -> void:
 				var w := 0.0
 				for ki in line[0].size():
 					w += maxf(12.0, _tw(line[0][ki], 7) + 8.0) + 1 + (2 if ki > 0 else 0)
-				if hs == help:
-					key_w[ci] = maxf(key_w[ci], w)
+				key_w[ci] = maxf(key_w[ci], w)
 				txt_w[ci] = maxf(txt_w[ci], _tw(line[1], 8))
 		tallest = maxf(tallest, col_h.max())
 	var cw := [0.0, 0.0, 0.0]
@@ -3653,11 +4311,13 @@ func _input(e: InputEvent) -> void:
 	if home_edit:
 		_name_input(e)
 		return
-	if home and not intro and home_del == 0 and e.is_pressed() and not e.is_echo() and ((e is InputEventKey and e.keycode in [KEY_DELETE, KEY_BACKSPACE]) or (e is InputEventJoypadButton and e.button_index == JOY_BUTTON_X)):
+	if home and not intro and home_del == 0 and home_new == 0 and e.is_pressed() and not e.is_echo() and ((e is InputEventKey and e.keycode in [KEY_DELETE, KEY_BACKSPACE]) or (e is InputEventJoypadButton and e.button_index == JOY_BUTTON_X)):
 		_home_delete_request()
 	elif home and home_del > 0 and e.is_pressed() and ((e is InputEventKey and e.keycode == KEY_ESCAPE) or (e is InputEventJoypadButton and e.button_index == JOY_BUTTON_B)):
 		home_sel = home_del - 1
 		home_del = 0
+	elif home and home_new > 0 and e.is_pressed() and ((e is InputEventKey and e.keycode == KEY_ESCAPE) or (e is InputEventJoypadButton and e.button_index == JOY_BUTTON_B)):
+		_diff_back()
 	# remember which device was used last, so aim, placement and on-screen hints follow it
 	if e is InputEventMouseMotion:
 		mouse_move_ms = Time.get_ticks_msec()

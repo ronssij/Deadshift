@@ -9,7 +9,7 @@ The server also serves `assets/` at `/assets/`, so the page can play the game's 
 
 4. If the export wrote fewer props than before, delete the leftover `assets/props/p<N>.png` and `p<N>_sh.png` files past the new count.
 
-The town layout is the `TOWN` table in `lookdev/index.html`: one place per block, `a|b` for two half-block places, `town` for a block filled with ordinary buildings (two rows fronting south with back yards between, side yards between houses, now and then an empty lot, plus a little yard clutter). Shop, police and fire halves get neighbours along the same street. Nothing may stand in the strip in front of a searchable building. `map.json` carries a `town` number; raise it in `tools/export.js` whenever the layout changes, so older saves stop restoring loot that now belongs to other buildings. Each supply spot carries its place's kind (`lk` in `props.json`, set by `lootK(...)`); quests and themed loot read it. The jail's spots use their own `jail` kind, not `police`.
+The town layout is the `TOWN` table in `lookdev/index.html`: one place per block, `a|b` for two half-block places, `town` for a block filled with ordinary buildings (two rows fronting south with back yards between, side yards between houses, now and then an empty lot, plus a little yard clutter). Shop, police and fire halves get neighbours along the same street. Nothing may stand in the strip in front of a searchable building. `map.json` carries a `town` number; raise it in `tools/export.js` whenever the layout changes, so older saves stop restoring loot that now belongs to other buildings. `BURNING` in `scripts/main.gd` names the burning buildings and cars by their spot in the town, so check it too after a layout change (`tests/smoke_clicks.gd` fails if a spot is gone). Each supply spot carries its place's kind (`lk` in `props.json`, set by `lootK(...)`); quests and themed loot read it. The jail's spots use their own `jail` kind, not `police`.
 
 Character sheets: 80x64 cells, anchor (40,42), rows S,SW,W,NW,N,NE,E,SE, one column per frame.
 
@@ -18,7 +18,7 @@ Scale: `WS` at the top of `tools/export.js` sets screen pixels per world unit fo
 ## Title music and logo
 
 - `python3 tools/make_music.py` synthesizes `assets/music/title.wav`, a 48 s seamless loop (drone, pad, music box, wind). No samples.
-- `python3 tools/make_logo.py` draws `assets/ui/logo.png` from the game's own pixel font.
+- `python3 tools/make_logo.py` draws `assets/ui/logo.png` from the game's own pixel font. `python3 tools/make_logo.py PAUSED paused.png` draws the pause menu's title the same way.
 - `python3 tools/make_brand.py` makes `branding/` from the in-game logo: `logo.png` (transparent, 6x), `logo_card.png` (1920x1080 on dark) and `icon.png` (1024 app icon).
 
 Re-import in Godot after running either (`godot --headless --import --path .`).
@@ -26,7 +26,3 @@ Re-import in Godot after running either (`godot --headless --import --path .`).
 ## Builds
 
 - `./tools/build.sh` exports macOS and Windows into `build/Build v<V>/`, named `deadshift-v<V>-<timestamp>-mac.zip` (Unix timestamp) / `-windows.zip`. `VERSION` in the script changes only on a release. Needs the Godot 4.8 export templates.
-
-## Crawl sheet fix-up
-
-- After re-exporting sprites, run `python3 tools/make_prone_ns.py`: it copies the SE row of `hero_crawl.png` into S and the NW row into N (a body lying straight toward or away from the camera is mostly foreshortened and looks like a standing figure).
