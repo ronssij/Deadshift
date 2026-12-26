@@ -1046,6 +1046,7 @@ func _finish_name() -> void:
 	home_edit_ms = Time.get_ticks_msec()
 	player_name = _clean_name(player_name)
 	var cf := ConfigFile.new()
+	cf.load(PROFILE_PATH)  # keep the other settings in it
 	cf.set_value("player", "name", player_name)
 	cf.save(PROFILE_PATH)
 
