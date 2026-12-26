@@ -134,8 +134,24 @@ func _init() -> void:
 	await process_frame
 	await process_frame
 	check(m.build_rows.size() == 3, "build_row_shows_three", m.build_rows.size())
+	# B again turns it; Esc or the controller's B closes, and does nothing else
+	m.place_vertical = false
 	await press("build")
-	check(not m.place_mode, "build_closes")
+	check(m.place_mode and m.place_vertical, "build_again_rotates")
+	await press("build")
+	check(m.place_mode and not m.place_vertical, "and_back")
+	await press("pause")
+	check(not m.place_mode and not m.paused, "esc_closes_without_pausing", [m.place_mode, m.paused])
+	await press("build")
+	check(m.place_mode and not m.place_vertical, "opening_doesnt_rotate")
+	Input.action_press("melee")  # the same button on a controller
+	await press("back")
+	check(not m.place_mode and h.action != "melee", "pad_b_closes_without_a_swing", [m.place_mode, h.action])
+	Input.action_release("melee")
+	m._process(0.016)
+	await press("pause")
+	check(m.paused, "esc_pauses_again")
+	await press("pause")
 	await press("build_alt")
 	check(m.place_mode, "dpad_right_opens")
 
@@ -263,6 +279,40 @@ func _init() -> void:
 	await process_frame
 	check(m.bench_tabs.size() == 2, "tabs_can_be_clicked")
 	await press("back")
+
+	# ---- nothing is drawn over the build row or the quick bar
+	var spot := {"pos": h.wpos, "searched": false, "kind": "", "items": {"ammo": 8, "scrap": 11, "meds": 0, "shells": 0, "shotgun": false}}
+	m.loot.append(spot)
+	m.is_night = false
+	m.place_mode = false
+	m.hud.ctl.queue_redraw()
+	await process_frame
+	await process_frame
+	check(m.peek_r.has_area(), "supply_box_shows")
+	var vp: Vector2 = m.hud.ctl.size
+	for building in [false, true]:
+		m.place_mode = building
+		m.hud.ctl.queue_redraw()
+		await process_frame
+		await process_frame
+		var hit := 0
+		for x in range(20, int(vp.x) - 20, 10):
+			var b: Vector2 = m._clear_of_bars(Vector2(x, vp.y - 42), vp)
+			for r in m._bars(vp):
+				hit += int(r.intersects(Rect2(b - Vector2(14, 14), Vector2(28, 40))))
+		check(hit == 0, "marker_clear_of_bars_%s" % ("building" if building else "walking"), hit)
+	check(not m.peek_r.has_area(), "no_supply_box_while_building")
+	Input.action_press("interact")
+	for i in 3:
+		h.tick(0.1)
+	check(h.search_t == 0.0, "no_searching_while_building", h.search_t)
+	m.place_mode = false
+	for i in 3:
+		h.tick(0.1)
+	check(h.search_t > 0.0, "searching_works_again", h.search_t)
+	Input.action_release("interact")
+	h.search_t = 0.0
+	m.loot.erase(spot)
 
 	# ---- a quest that passes a limit says what it opened
 	m.quests.points = 45

@@ -87,7 +87,7 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 
 ### Building
 
-- In build mode (B, or RB with a controller) the player places one of three things, picked with 1 / 2 / 3, a click on the row above the quick bar, or D-pad right: a **barricade**, a **steel barricade** or a **spike strip**, rotated with T / D-left. Rook walks to the spot and builds it there.
+- In build mode (B, or RB with a controller) the player places one of three things, picked with 1 / 2 / 3, a click on the row above the quick bar, or D-pad right: a **barricade**, a **steel barricade** or a **spike strip**. Pressing B (RB) again rotates it, and so does T / D-left. Esc, or B on the controller, closes build mode. Rook walks to the spot and builds it there. While build mode is open, supply spots don't show their box and can't be searched.
 - Each costs scrap. It can't overlap buildings, barricades or strips, and a barricade can't go on Rook.
 - **Unlocks.** Quest points open the steel barricade, the spike strip and the floodlight for good. Points are never spent, and unlocks survive death; what was built goes with the run. The "Quest done" celebration names what a quest opened.
 - **Spike strips** lie flat. Every half second each zombie on one takes damage and wears it down by one hit; on it they walk at half speed. They don't avoid it, and it doesn't turn them on Rook. It doesn't hurt him. Nearly worn out, it looks bent and bloody; then it breaks.

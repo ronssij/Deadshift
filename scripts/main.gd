@@ -2249,8 +2249,9 @@ func _process(delta: float) -> void:
 		return
 	if Input.is_action_just_pressed("back") and paused and pause_confirm:
 		pause_confirm = false
-	elif Input.is_action_just_pressed("back") and (show_help or inv_open or paused or panel != ""):
-		# controller B works like Esc: closes the Controls page, the inventory, or the pause screen
+	elif Input.is_action_just_pressed("back") and (show_help or inv_open or paused or panel != "" or place_mode):
+		# controller B works like Esc: closes the Controls page, the inventory, the pause screen, or build mode
+		place_mode = false
 		if not show_help:
 			panel = ""
 		show_help = false
@@ -2345,6 +2346,8 @@ func _process(delta: float) -> void:
 			inv_open = false
 		elif panel != "":
 			panel = ""
+		elif place_mode and not paused:
+			place_mode = false
 		else:
 			paused = not paused
 			pause_confirm = false
@@ -2392,7 +2395,9 @@ func _process(delta: float) -> void:
 		var ids := BUILDS.keys().filter(unlocked)
 		_pick_build(ids[(ids.find(place_kind) + 1) % ids.size()])
 	elif Input.is_action_just_pressed("build") or Input.is_action_just_pressed("build_alt"):
-		place_mode = not place_mode
+		if place_mode:  # pressed again: turn it
+			place_vertical = not place_vertical
+		place_mode = true
 	if Input.is_action_just_pressed("rotate"):
 		place_vertical = not place_vertical
 	if place_mode and (Input.is_action_just_pressed("goto") or (pad_active and Input.is_action_just_pressed("fire"))):
@@ -2990,10 +2995,31 @@ func _draw_quest(vp: Vector2) -> void:
 	var d := (sp - ctr).normalized()
 	var inner := Rect2(Vector2(30, 34), vp - Vector2(60, 84))  # clear of the corner hints at the bottom
 	var k := minf(absf((inner.size.x / 2.0) / d.x) if d.x != 0 else INF, absf((inner.size.y / 2.0) / d.y) if d.y != 0 else INF)
-	var bc := ctr + d * k
+	var bc := _clear_of_bars(ctr + d * k, vp)
 	_marker_badge(bc, icon, d)
 	var dist := "%d m" % int(round(hero.wpos.distance_to(target) / M_UNITS))
 	_t(bc + Vector2(-20, 24), dist, 6, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, 40)
+
+
+# what stands along the bottom of the screen right now: quick bar, corner hints, and the build row or a cache's box
+func _bars(vp: Vector2) -> Array:
+	var out := [Rect2(vp.x / 2.0 - 98, vp.y - 30, 196, 30), Rect2(vp.x - 135, vp.y - 24, 135, 24)]
+	if place_mode:
+		out.append(Rect2(vp.x / 2.0 - 160, vp.y - 76, 320, 46))
+	if peek_r.has_area():
+		out.append(peek_r)
+	return out
+
+
+# where the quest badge (and the distance under it) goes so it doesn't cover any of them: straight up
+func _clear_of_bars(p: Vector2, vp: Vector2) -> Vector2:
+	var bars := _bars(vp)
+	bars.sort_custom(func(a, b): return a.position.y > b.position.y)  # lowest first: moving up can meet the next
+	for r in bars:
+		if r.intersects(Rect2(p - Vector2(16, 14), Vector2(32, 42))):
+			p.y = r.position.y - 30
+	return p
+
 
 const MINI_SPAN := 0.4  # share of the whole map the minimap shows around Rook
 
@@ -4087,10 +4113,14 @@ func _icon(kind: String, p: Vector2) -> void:
 			c.draw_rect(Rect2(p + Vector2(4.5, 2), Vector2(1.5, 1.5)), C_PANEL)
 
 
+var peek_r := Rect2()  # the supply box on screen, empty when it isn't shown
+
+
 func _draw_peek(vp: Vector2) -> void:
+	peek_r = Rect2()
 	# standing at a supply spot: a loot window showing what's inside before spending time (and noise) on it
 	var spot = loot_near(hero.wpos)
-	if spot == null or game_over or inv_open or paused or panel != "":
+	if spot == null or game_over or inv_open or paused or panel != "" or place_mode:
 		return
 	var c: Control = hud.ctl
 	var it := loot_items(spot)
@@ -4109,6 +4139,7 @@ func _draw_peek(vp: Vector2) -> void:
 	var W := maxf(164.0, slots.size() * (SW + GAP) - GAP + 20.0)
 	var H := 104.0
 	var r := Rect2(Vector2(floor((vp.x - W) / 2.0), vp.y - H - 30.0), Vector2(W, H))
+	peek_r = r
 	# hard pixel drop shadow, then the panel
 	c.draw_rect(Rect2(r.position + Vector2(2, 2), r.size), Color(0, 0, 0, 0.55))
 	c.draw_style_box(_sb(C_PANEL, C_EDGE), r)
@@ -4412,7 +4443,7 @@ func _draw_game_over(vp: Vector2) -> void:
 
 const HELP := [
 	["MOVE & FIGHT", [[["L-Click"], "Walk there (hold to steer)"], [["Click Rook"], "Select, face nearest zombie"], [["W", "A", "S", "D"], "Move"], [["Shift"], "Run"], [["C"], "Crouch: harder to spot"], [["Z"], "Crawl: hardest to spot"], [["R-Click"], "Attack, equipped weapon"], [["F"], "Quick bat swing"], [["R"], "Reload"]]],
-	["SURVIVE", [[["Tab", "I"], "Inventory, switch weapon"], [["1", "2", "3"], "Pistol / shotgun / bat"], [["E"], "Search supplies (hold)"], [["E"], "Get on / off a bike"], [["E"], "Workbench: gear, base repairs"], [["H"], "Use meds"], [["B", "T"], "Build / rotate"], [["Q"], "Flashlight (zombies see it)"]]],
+	["SURVIVE", [[["Tab", "I"], "Inventory, switch weapon"], [["1", "2", "3"], "Pistol / shotgun / bat"], [["E"], "Search supplies (hold)"], [["E"], "Get on / off a bike"], [["E"], "Workbench: gear, base repairs"], [["H"], "Use meds"], [["B"], "Build; again to rotate"], [["Q"], "Flashlight (zombies see it)"]]],
 	["CAMERA", [[["Mid-drag"], "Pan the map"], [["Swipe"], "Pan (trackpad)"], [["Edge"], "Cursor at edge scrolls"], [["Scroll"], "Zoom"], [["Space"], "Back to Rook"]]],
 	["GAME", [[["Esc", "P"], "Pause, save, restart"], [["N"], "Skip to night"], [["M"], "Show / hide minimap"], [["F11"], "Fullscreen"], [["F1"], "Show / hide this"]]],
 ]
@@ -4610,7 +4641,7 @@ func _draw_build_row(vp: Vector2) -> void:
 		_t(r.position + Vector2(14, 10), BUILDS[id].name, 7, C_TEXT if open else C_MUTE)
 		_t(r.position + Vector2(14, 20), "%d scrap" % BUILDS[id].cost if open else "at %d points" % UNLOCK[id], 6, C_MUTE if not open else (C_AMBER if scrap >= BUILDS[id].cost else C_RED))
 		build_rows.append([r, id])
-	var s := "R-stick: aim   RT: build   D-Left: rotate   D-Right: next   RB: exit" if pad_active else "Click: build there   1 2 3: pick   T: rotate   B: exit"
+	var s := "R-stick: aim   RT: build   RB: rotate   D-Right: next   B: close" if pad_active else "Click: build there   1 2 3: pick   B: rotate   Esc: close"
 	var w := _tw(s, 7) + 16
 	var r2 := Rect2(floorf((vp.x - w) / 2), vp.y - 49, w, 14)
 	c.draw_style_box(_sb(C_PANEL, C_EDGE), r2)
