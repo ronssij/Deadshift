@@ -305,7 +305,9 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 | Profile (name, audio, minimap, update check, auto heal) | `user://profile.cfg` | `main.gd` `PROFILE_PATH` |
 | Update check | on by default; once per launch, gives up after 10 s | `main.gd` `_check_update`, `update_check` |
 
-- When a built game opens, it asks GitHub for the latest release. If that release's number is higher than its own, the home page shows **NEW UPDATE AVAILABLE** above the logo; picking it opens the download page in the browser. The player installs it by hand.
+- When a built game opens, it asks GitHub for the latest release. If that release's number is higher than its own, the home page shows **NEW UPDATE AVAILABLE** above the logo; picking it offers the update.
+- **On a Mac** the game updates itself (`scripts/updater.gd`): what's new and the size, then a progress bar with Cancel, then "Restart to finish". It downloads the release's `.dmg`, checks it against the fingerprint GitHub lists, unpacks the new app beside the old one and swaps them on restart. Until then the installed app isn't touched, and saves are never touched. It gives up after 30 s without a byte; on any trouble it says nothing was changed and offers the download page.
+- **On Windows**, or when the app's folder can't be written to (opened straight from Downloads or from the `.dmg`), picking the notice opens the download page in the browser and the player installs it by hand.
 - No internet or an odd reply shows nothing. The switch is in Settings > General. Runs from the project have no build number, so they never ask.
 - The alert depends on the release tag: `v<V>-<timestamp>`, with the same timestamp as the build's files.
 

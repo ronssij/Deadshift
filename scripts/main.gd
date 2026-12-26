@@ -779,10 +779,14 @@ func _load_profile() -> void:
 const Updates := preload("res://scripts/updates.gd")
 var update_check := true  # the Settings switch, kept in the profile
 var update_new := false  # a newer build is out
+var update_rel := {}  # its download, when this copy can update itself; {} sends the player to the download page
+const Updater := preload("res://scripts/updater.gd")
+var updater = null  # the update screen is open
 
 
 func _check_update() -> void:
 	update_new = Engine.get_meta("ds_update_new", false)
+	update_rel = Engine.get_meta("ds_update_rel", {})
 	var build := Updates.this_build()
 	if not update_check or build <= 0 or Engine.has_meta("ds_update_new"):
 		return
@@ -800,6 +804,27 @@ func _update_reply(result: int, code: int, _headers: PackedStringArray, body: Pa
 		return
 	update_new = Updates.newer(body.get_string_from_utf8(), build)
 	Engine.set_meta("ds_update_new", update_new)
+	if update_new and Updater.can_install():
+		update_rel = Updates.release(body.get_string_from_utf8())
+		Engine.set_meta("ds_update_rel", update_rel)
+
+
+func _update_open() -> void:
+	if update_rel.is_empty():
+		OS.shell_open(Updates.PAGE)
+		return
+	updater = Updater.new()
+	updater.rel = update_rel
+	updater.app = Updater.app_of(OS.get_executable_path())
+	add_child(updater)
+	home_sel = 0
+
+
+func _update_close() -> void:
+	updater.cancel()
+	updater.queue_free()
+	updater = null
+	home_sel = maxi(0, _home_items().find("update"))
 
 
 var auto_heal := 5  # Settings: use a med at this health or less, in tenths (5 is 50%); 0 is off
@@ -987,6 +1012,8 @@ func _draw_pause(vp: Vector2) -> void:
 
 
 func _home_items() -> Array:
+	if updater != null:
+		return {"offer": ["upd_go", "upd_no"], "get": ["upd_no"], "install": ["upd_wait"], "ready": ["upd_restart"], "fail": ["upd_page", "upd_no"]}[updater.state]
 	if home_del > 0:
 		return ["del_yes", "del_no"]
 	if home_new > 0:
@@ -1069,7 +1096,16 @@ func _home_tick() -> void:
 		"quit":
 			get_tree().quit()
 		"update":
+			_update_open()
+		"upd_go":
+			updater.start()
+		"upd_no":
+			_update_close()
+		"upd_restart":
+			updater.restart()
+		"upd_page":
 			OS.shell_open(Updates.PAGE)
+			_update_close()
 
 
 func _diff_back() -> void:
@@ -1467,6 +1503,65 @@ func _draw_intro(vp: Vector2) -> void:
 		_t(Vector2(0, vp.y - 8), "A / Enter skip" if pad_active else "Enter / click skip", 6, Color(C_MUTE, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, vp.x - 8)
 
 
+# the update screen, in the home page's middle
+func _draw_update(vp: Vector2, y: float, items: Array) -> void:
+	var c: Control = hud.ctl
+	var W := 340.0
+	var o := Vector2(floorf((vp.x - W) / 2.0), y)
+	var mb := 1048576.0
+	var lines := []  # [text, colour]
+	match updater.state:
+		"offer":
+			for n in updater.rel.notes:
+				var part := _wrap(n, 7, W - 44)
+				for k in part.size():
+					lines.append([("- " if k == 0 else "  ") + part[k], C_TEXT])
+			if lines.size() > 9:
+				lines = lines.slice(0, 8) + [["  and more", C_MUTE]]
+			lines.append(["%.0f MB. Your saves stay." % (updater.rel.size / mb), C_MUTE])
+		"get":
+			lines = [["%.1f of %.1f MB" % [updater.got() / mb, updater.rel.size / mb], C_TEXT], ["The game you have now stays until the new one is ready.", C_MUTE]]
+		"install":
+			lines = [["Checking and unpacking the new version.", C_TEXT], ["This takes a few seconds.", C_MUTE]]
+		"ready":
+			lines = [["The new version is ready.", C_TEXT], ["The game closes and opens again by itself.", C_MUTE]]
+		"fail":
+			lines = [["Nothing was changed. You can keep playing this version,", C_TEXT], ["or download the new one from the web page.", C_TEXT]]
+	var bar: bool = updater.state in ["get", "install"]
+	var H := 30.0 + (26.0 if bar else 0.0) + lines.size() * 12.0 + 38.0
+	c.draw_style_box(_sb(C_PANEL, C_RED if updater.state == "fail" else C_AMBER), Rect2(o, Vector2(W, H)))
+	_t(o + Vector2(0, 18), {"offer": "NEW UPDATE", "get": "DOWNLOADING UPDATE", "install": "INSTALLING UPDATE", "ready": "UPDATE READY", "fail": "THE UPDATE DIDN'T WORK"}[updater.state], 8,
+		C_RED if updater.state == "fail" else C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, W)
+	var ly := o.y + 36
+	if bar:
+		var br := Rect2(o.x + 20, ly - 5, W - 76, 10)
+		if updater.state == "get":
+			var k: float = clampf(updater.got() / float(updater.rel.size), 0.0, 1.0)
+			_hbar(br, k, C_AMBER)
+			_t(br.position + Vector2(0, 9), "%d%%" % int(k * 100.0), 8, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, W - 40)
+		else:  # no telling how far along: a block runs along the bar
+			_hbar(br, 0.0, C_AMBER)
+			var at := (sin(Time.get_ticks_msec() / 500.0) + 1.0) / 2.0 * (br.size.x - 50)
+			_hbar(Rect2(br.position + Vector2(floorf(at), 0), Vector2(50, 10)), 1.0, C_AMBER)
+		ly += 26
+	for l in lines:
+		if updater.state == "offer":
+			_t(Vector2(o.x + 20, ly), l[0], 7, l[1])
+		else:
+			_t(Vector2(o.x, ly), l[0], 7, l[1], HORIZONTAL_ALIGNMENT_CENTER, W)
+		ly += 12
+	var bw := (W - 40 - 6 * (items.size() - 1)) / items.size()
+	for i in items.size():
+		var b := Rect2(o + Vector2(20 + i * (bw + 6), H - 32), Vector2(bw, 22))
+		var s2: bool = i == home_sel and items[i] != "upd_wait"
+		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if s2 else C_PANEL, C_AMBER if s2 else C_EDGE, 3), b)
+		_t(b.position + Vector2(0, 15), {"upd_go": "UPDATE NOW", "upd_no": {"offer": "LATER", "get": "CANCEL", "fail": "BACK"}.get(updater.state, ""), "upd_wait": "PLEASE WAIT",
+			"upd_restart": "RESTART TO FINISH", "upd_page": "OPEN THE PAGE"}[items[i]], 8, C_TEXT if s2 else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, bw)
+		home_rows.append([b, items[i]])
+	var back := ("   B back" if pad_active else "   Esc back") if "upd_no" in items else ""
+	_t(Vector2(0, vp.y - 14), ("D-pad move   A select" if pad_active else "Arrows / mouse move   Enter / click select") + back, 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+
+
 func _draw_home(vp: Vector2) -> void:
 	var c: Control = hud.ctl
 	if intro:
@@ -1479,6 +1574,9 @@ func _draw_home(vp: Vector2) -> void:
 	home_rows.clear()
 	var W := 220.0
 	var y := vp.y * 0.24 + 32
+	if updater != null:
+		_draw_update(vp, y, items)
+		return
 	if home_del > 0:
 		var d = slots[home_del - 1]
 		var cr := Rect2((vp.x - W - 40) / 2.0, y, W + 40, 92)
@@ -1538,7 +1636,7 @@ func _draw_home(vp: Vector2) -> void:
 			var us := i == home_sel
 			c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if us else C_PANEL, C_AMBER, 3), ur)
 			_t(ur.position + Vector2(10, 15), "NEW UPDATE AVAILABLE", 8, C_AMBER)
-			_t(ur.position + Vector2(0, 15), "GET IT", 8, C_TEXT if us else C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 10)
+			_t(ur.position + Vector2(0, 15), "GET IT" if update_rel.is_empty() else "UPDATE", 8, C_TEXT if us else C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 10)
 			home_rows.append([ur, it])
 			continue
 		var qd := _slot_quests(int(it.right(1))) if it.begins_with("slot") else {}
@@ -4600,8 +4698,10 @@ func _input(e: InputEvent) -> void:
 	if home_edit:
 		_name_input(e)
 		return
-	if home and not intro and home_del == 0 and home_new == 0 and e.is_pressed() and not e.is_echo() and ((e is InputEventKey and e.keycode in [KEY_DELETE, KEY_BACKSPACE]) or (e is InputEventJoypadButton and e.button_index == JOY_BUTTON_X)):
+	if home and not intro and updater == null and home_del == 0 and home_new == 0 and e.is_pressed() and not e.is_echo() and ((e is InputEventKey and e.keycode in [KEY_DELETE, KEY_BACKSPACE]) or (e is InputEventJoypadButton and e.button_index == JOY_BUTTON_X)):
 		_home_delete_request()
+	elif home and updater != null and "upd_no" in _home_items() and e.is_pressed() and ((e is InputEventKey and e.keycode == KEY_ESCAPE) or (e is InputEventJoypadButton and e.button_index == JOY_BUTTON_B)):
+		_update_close()
 	elif home and home_del > 0 and e.is_pressed() and ((e is InputEventKey and e.keycode == KEY_ESCAPE) or (e is InputEventJoypadButton and e.button_index == JOY_BUTTON_B)):
 		home_sel = home_del - 1
 		home_del = 0
