@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds Deadshift for macOS and Windows into the current version's folder:
 #   build/Build v<V>/deadshift-v<V>-<timestamp>-mac.zip
+#   build/Build v<V>/deadshift-v<V>-<timestamp>-mac.dmg       (drag to Applications)
 #   build/Build v<V>/deadshift-v<V>-<timestamp>-windows.zip   (Deadshift.exe inside)
 # Every build of a version goes in the same folder, told apart by its Unix timestamp (seconds).
 # VERSION changes only on a release; bump it by hand when one ships.
@@ -16,6 +17,7 @@ DIR="build/Build v$VERSION"
 NAME="deadshift-v$VERSION-$STAMP"
 mkdir -p "$DIR"
 "$GODOT" --headless --export-release "macOS" "$DIR/$NAME-mac.zip"
+./tools/make_dmg.sh "$DIR/$NAME-mac.zip"
 # Windows: export the .exe into a temp folder, then zip it
 mkdir -p "$DIR/$NAME-windows"
 "$GODOT" --headless --export-release "Windows Desktop" "$DIR/$NAME-windows/Deadshift.exe"

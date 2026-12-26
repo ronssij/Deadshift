@@ -27,7 +27,7 @@ Or open `project.godot` in the Godot editor and press Play.
 ./tools/build.sh
 ```
 
-Exports macOS (`.zip` with the app) and Windows (`.zip` with one `.exe`, data embedded) into the current version's folder, for example `build/Build v1/deadshift-v1-1797746400-mac.zip` and `...-windows.zip`. Builds of one version share its folder, told apart by Unix timestamp. The version (`VERSION` in `tools/build.sh`) goes up only on a release. Needs Godot 4.8's export templates (Editor > Manage Export Templates). `build/` is not in git.
+Exports macOS (`.zip` with the app, and a `.dmg` to drag it into Applications) and Windows (`.zip` with one `.exe`, data embedded) into the current version's folder, for example `build/Build v1/deadshift-v1-1797746400-mac.zip` and `...-windows.zip`. Builds of one version share its folder, told apart by Unix timestamp. The version (`VERSION` in `tools/build.sh`) goes up only on a release. Needs Godot 4.8's export templates (Editor > Manage Export Templates). `build/` is not in git.
 
 ## Project layout
 
