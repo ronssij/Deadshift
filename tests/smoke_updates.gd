@@ -34,6 +34,15 @@ func _init() -> void:
 	check(rel.get("size", 0) == 7 and rel.get("sha", "") == sha, "release_file", str(rel))
 	check(rel.get("url", "") == "https://github.com/ronssij/Deadshift/releases/download/v1-99/deadshift-v1-99-mac.dmg", "release_link_is_ours", str(rel))
 	check(rel.get("notes", []) == ["Vest: takes half.", "More"], "release_notes", str(rel.get("notes")))
+	# the release text is made from the changelog's Unreleased part, and the game can read it back
+	var head := "# Changelog\n\n## [Unreleased]\n"
+	var tail := "\n## [v1-98] - 2026-12-26\n\n### Added\n\n- Old\n\n[Unreleased]: https://example.com\n"
+	var text := _release_text(head + "\n### Added\n\n- **New** thing\n\n### Fixed\n\n- A bug\n" + tail)
+	check(U._notes(text) == ["New thing", "A bug"], "notes_from_changelog", str(U._notes(text)))
+	check("### Fixed" in text and "deadshift-v1-99-mac.dmg" in text and not "Old" in text, "release_text_keeps_groups")
+	text = _release_text(head + "\n- Only one\n\n[Unreleased]: https://example.com\n")
+	check(U._notes(text) == ["Only one"] and not "example.com" in text, "notes_without_older_builds", text)
+	check(_release_text(head + tail) == "", "nothing_unreleased_is_an_error")
 	for bad in [{"tag_name": "v1-99/../../evil"}, {"assets": []}, {"assets": null}, {"assets": [{"name": "deadshift-v1-99-mac.dmg", "size": 7, "digest": null}]}, {"assets": [{"name": "deadshift-v1-99-mac.dmg", "size": 7, "digest": "sha256:zz"}]}]:
 		check(U.release(JSON.stringify(ok.merged(bad, true))).is_empty(), "odd_release " + str(bad))
 	check(Updater.app_of("/Applications/Deadshift.app/Contents/MacOS/Deadshift") == "/Applications/Deadshift.app", "finds_its_app")
@@ -106,6 +115,18 @@ func _init() -> void:
 		DirAccess.remove_absolute(PROFILE)
 	print("DONE fails=%d" % fails)
 	quit(1 if fails else 0)
+
+
+# what tools/release_notes.sh prints for this changelog, or "" when it refuses
+func _release_text(changelog: String) -> String:
+	var p := OS.get_temp_dir().path_join("deadshift-test-changelog.md")
+	var f := FileAccess.open(p, FileAccess.WRITE)
+	f.store_string(changelog)
+	f.close()
+	var out := []
+	var code := OS.execute("sh", [ProjectSettings.globalize_path("res://tools/release_notes.sh"), "v1-99", p], out)
+	DirAccess.remove_absolute(p)
+	return out[0] if code == 0 else ""
 
 
 # a pretend app in a pretend Applications folder, updated from a real disk image

@@ -17,5 +17,5 @@ Deadshift (this folder) is an original isometric pixel-art zombie survival game 
 
 ## Changelog
 
-- `CHANGELOG.md` follows Keep a Changelog 1.1.0. When a change is one players notice, add a line under `[Unreleased]` (Added, Changed, Deprecated, Removed, Fixed or Security), in plain words.
+- `CHANGELOG.md` follows Keep a Changelog 1.1.0. When a change is one players notice, add a line under `[Unreleased]` (Added, Changed, Deprecated, Removed, Fixed or Security), in plain words. The next release shows these lines to players.
 - After a build is published, move those lines to a section named after its release tag, with its date, and update the links at the bottom.
