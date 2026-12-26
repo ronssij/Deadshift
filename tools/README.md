@@ -25,4 +25,4 @@ Re-import in Godot after running either (`godot --headless --import --path .`).
 
 ## Builds
 
-- `./tools/build.sh` exports macOS and Windows into `build/Build v<V>/`, named `deadshift-v<V>-<timestamp>-mac.zip` (Unix timestamp) / `-windows.zip`. `VERSION` in the script changes only on a release. Needs the Godot 4.8 export templates.
+- `./tools/build.sh` exports macOS and Windows into `build/Build v<V>/`, named `deadshift-v<V>-<timestamp>-mac.zip` (Unix timestamp) / `-mac.dmg` / `-windows.zip`. The `.dmg` is made from the Mac zip by `tools/make_dmg.sh`. `VERSION` in the script changes only on a release. Needs the Godot 4.8 export templates.

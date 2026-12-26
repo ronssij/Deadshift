@@ -297,7 +297,12 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 | Music | 0 to 10, can be switched off; default 7 | `main.gd` `music_level` |
 | Sounds | 1 to 10, never off; default 8 | `main.gd` `sound_level` |
 | Music level under play | −15 dB (−6 dB on the home page) | `main.gd` `MUSIC_GAME_DB`, `MUSIC_HOME_DB` |
-| Profile (name, audio) | `user://profile.cfg` | `main.gd` `PROFILE_PATH` |
+| Profile (name, audio, minimap, update check) | `user://profile.cfg` | `main.gd` `PROFILE_PATH` |
+| Update check | on by default; once per launch, gives up after 10 s | `main.gd` `_check_update`, `update_check` |
+
+- When a built game opens, it asks GitHub for the latest release. If that release's number is higher than its own, the home page shows **NEW UPDATE AVAILABLE** above the logo; picking it opens the download page in the browser. The player installs it by hand.
+- No internet or an odd reply shows nothing. The switch is in Settings > General. Runs from the project have no build number, so they never ask.
+- The alert depends on the release tag: `v<V>-<timestamp>`, with the same timestamp as the build's files.
 
 ## Quests
 

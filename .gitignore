@@ -6,3 +6,4 @@ assets/photo_*.jpg
 assets/photo_*.jpg.import
 assets/reference/
 build/
+build_number.txt

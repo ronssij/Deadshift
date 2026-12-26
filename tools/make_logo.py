@@ -1,6 +1,6 @@
 # Draws the DEADSHIFT logo as pixel art from the game's own pixel font (no third-party art).
 # Rusted stencil letters, chipped edges, a crack that shifts the lower half sideways, a few drips.
-# Run: python3 tools/make_logo.py  -> writes assets/ui/logo.png, then re-import in Godot.
+# Run: python3 tools/make_logo.py  -> writes assets/ui/logo.png and boot.png (the startup screen), then re-import in Godot.
 # Other titles in the same style: python3 tools/make_logo.py PAUSED paused.png
 import os, random, sys
 from PIL import Image
@@ -106,3 +106,8 @@ out.alpha_composite(img)
 out = out.crop(out.getbbox())
 out.save(os.path.join(UI, FILE))
 print("wrote", FILE, out.size)
+if FILE == "logo.png":  # startup screen, in place of Godot's own: the logo at double size where the intro shows it
+    boot = Image.new("RGB", (640, 360))
+    logo2 = out.resize((out.width * 2, out.height * 2), Image.NEAREST)
+    boot.paste(logo2, ((640 - logo2.width) // 2, (360 - logo2.height) // 2 - 8), logo2)
+    boot.save(os.path.join(UI, "boot.png"))
