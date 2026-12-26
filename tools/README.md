@@ -26,3 +26,4 @@ Re-import in Godot after running either (`godot --headless --import --path .`).
 ## Builds
 
 - `./tools/build.sh` exports macOS and Windows into `build/Build v<V>/`, named `deadshift-v<V>-<timestamp>-mac.zip` (Unix timestamp) / `-mac.dmg` / `-windows.zip`. The `.dmg` is made from the Mac zip by `tools/make_dmg.sh`. `VERSION` in the script changes only on a release. Needs the Godot 4.8 export templates.
+- **Release from GitHub**: Actions > Release > Run workflow (`.github/workflows/release.yml`, from `main` only). It runs the tests, builds with `tools/build.sh` on a Mac and publishes the `.dmg` and the Windows zip as the latest release, which shows the update alert to every player. Write what's new in the box, with `|` between items; `tools/release_notes.sh` turns it into the release text. Untick **Publish** for a trial: the files stay on the run's page and nobody is alerted.

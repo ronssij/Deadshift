@@ -1,0 +1,104 @@
+name: Release
+
+# The button: Actions > Release > Run workflow. Publishing alerts every player, so nothing starts this by itself.
+on:
+  workflow_dispatch:
+    inputs:
+      whats_new:
+        description: "What's new for players (put | between items)"
+        required: true
+        type: string
+      publish:
+        description: "Publish and alert players (untick for a trial build)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+env:
+  GODOT_VERSION: 4.8-stable
+  GODOT_SHA256: dfeed8673bc0795672fd895cec7ec0b0a7fe11185b1bff75cfe9883af6f1868a
+  TEMPLATES_SHA256: b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78
+
+defaults:
+  run:
+    shell: bash  # stops on a failure inside a pipe too
+
+jobs:
+  tests:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: tests
+    runs-on: macos-latest  # the .dmg can only be made on a Mac
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get Godot and its export templates
+        run: |
+          cd "$RUNNER_TEMP"
+          url="https://github.com/godotengine/godot/releases/download/$GODOT_VERSION"
+          curl -fsSL --retry 3 -o godot.zip "$url/Godot_v${GODOT_VERSION}_macos.arm64.zip" &
+          curl -fsSL --retry 3 -o templates.zip "$url/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          wait
+          echo "$GODOT_SHA256  godot.zip" | shasum -a 256 -c
+          echo "$TEMPLATES_SHA256  templates.zip" | shasum -a 256 -c
+          ditto -x -k godot.zip .
+          unzip -q templates.zip templates/macos.zip templates/version.txt 'templates/windows_release_x86_64*'
+          dir="$HOME/Library/Application Support/Godot/export_templates"
+          mkdir -p "$dir"
+          mv templates "$dir/$(cat templates/version.txt)"
+          echo "GODOT=$RUNNER_TEMP/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          "$GODOT" --headless --import --path .
+          ./tools/build.sh
+          dmg=$(ls build/Build\ v*/*-mac.dmg)
+          tag=$(basename "$dmg" -mac.dmg)
+          tag=${tag#deadshift-}
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "DIR=$(dirname "$dmg")" >> "$GITHUB_ENV"
+
+      - name: Check the Mac app
+        run: |
+          ditto -x -k "$DIR/deadshift-$TAG-mac.zip" "$RUNNER_TEMP/app"
+          app="$RUNNER_TEMP/app/Deadshift.app"
+          codesign --verify --deep "$app"
+          LC_ALL=C grep -aq "${TAG#*-}" "$app"/Contents/Resources/*.pck  # its own build number, for the update alert
+          "$app/Contents/MacOS/Deadshift" --headless --quit-after 200 2>&1 | tee "$RUNNER_TEMP/app.log"
+          ! grep -q 'SCRIPT ERROR' "$RUNNER_TEMP/app.log"
+
+      - name: Write the release text
+        env:
+          WHATS_NEW: ${{ inputs.whats_new }}
+        run: |
+          ./tools/release_notes.sh "$TAG" "$WHATS_NEW" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the trial build on this page
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: deadshift-${{ env.TAG }}
+          path: |
+            build/Build v*/*-mac.dmg
+            build/Build v*/*-windows.zip
+          retention-days: 7
+
+      - name: Publish
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=${TAG%%-*}
+          gh release create "$TAG" "$DIR/deadshift-$TAG-mac.dmg" "$DIR/deadshift-$TAG-windows.zip" \
+            --target "$GITHUB_SHA" --title "Deadshift $v (build ${TAG#*-})" --notes-file "$RUNNER_TEMP/notes.md" --latest
