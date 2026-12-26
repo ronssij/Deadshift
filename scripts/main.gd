@@ -44,6 +44,7 @@ var map_info: Dictionary
 var paused := false
 var show_help := true
 var inv_open := false
+var panel := ""  # an open choice box: "bench" (the workbench) or "loot"; the world stands still behind it
 var pad_active := false
 var inv_sel := 0  # focused card in the inventory: pistol, shotgun, bat, meds
 var help_tab := -1  # -1: follow the last device used; 0 keyboard & mouse; 1 controller
@@ -256,7 +257,7 @@ var melee_block := false  # set when B closes a menu; cleared once B is let go
 
 
 func _unhandled_input(e: InputEvent) -> void:
-	if home or paused or show_help or inv_open or game_over:
+	if home or paused or show_help or inv_open or panel != "" or game_over:
 		return
 	# Mouse camera: middle-drag or two-finger swipe pans, wheel or pinch zooms, Space snaps back to Rook.
 	if e is InputEventMouseButton:
@@ -771,6 +772,7 @@ func _load_profile() -> void:
 		sound_level = clampi(int(cf.get_value("audio", "sound", 8)), 1, 10)
 		minimap_on = bool(cf.get_value("hud", "minimap", true))
 		update_check = bool(cf.get_value("updates", "check", true))
+		auto_heal = clampi(int(cf.get_value("game", "auto_heal_at", 5)), 0, 9)
 
 
 # ---------- update alert: asks GitHub once per launch whether a newer build is out ----------
@@ -798,6 +800,23 @@ func _update_reply(result: int, code: int, _headers: PackedStringArray, body: Pa
 		return
 	update_new = Updates.newer(body.get_string_from_utf8(), build)
 	Engine.set_meta("ds_update_new", update_new)
+
+
+var auto_heal := 5  # Settings: use a med at this health or less, in tenths (5 is 50%); 0 is off
+
+
+func _set_auto_heal(level: int) -> void:
+	auto_heal = clampi(level, 0, 9)
+	var cf := ConfigFile.new()
+	cf.load(PROFILE_PATH)
+	cf.set_value("game", "auto_heal_at", auto_heal)
+	cf.save(PROFILE_PATH)
+
+
+# the current task asks Rook to carry meds: auto heal leaves them alone
+func meds_wanted() -> bool:
+	var t := quests.task()
+	return t.get("type", "") == "collect" and t.get("res", "") == "meds"
 
 
 func _set_update_check(on: bool) -> void:
@@ -1221,7 +1240,7 @@ var music: AudioStreamPlayer
 var music_level := 7
 var music_on := true
 var sound_level := 8  # sound effects: volume only, 1-10, never muted
-var set_sel := 0  # Settings page focus: 0 music, 1 sounds, 2 update check
+var set_sel := 0  # Settings page focus: 0 music, 1 sounds, 2 update check, 3 auto heal
 var set_tab := 0  # Settings page tab: 0 general, 1 controls
 var set_tabs: Array = []  # tab rects, for clicks
 const MUSIC_HOME_DB := -6.0
@@ -1571,12 +1590,12 @@ func save_game() -> void:
 	var h = hero
 	var d := {
 		"name": player_name, "day": day, "night": is_night, "phase_t": phase_t, "core_hp": core_hp,
-		"scrap": scrap, "meds": meds, "kills": kills, "searches": searches_done, "spawn": [spawn_left, spawn_total, spawn_cd],
-		"hero": {"pos": [h.wpos.x, h.wpos.y] if interior == null else [door_l.pos.x, door_l.pos.y + 6.0], "hp": h.hp, "ammo": h.ammo, "reserve": h.reserve, "mag": h.mag, "stash": h.stash,
+		"scrap": scrap, "meds": meds, "kills": kills, "searches": searches_done, "spawn": [spawn_left, spawn_total, spawn_cd], "vest": vest, "backpack": backpack,
+		"hero": {"pos": [h.wpos.x, h.wpos.y] if interior == null else [door_l.pos.x, door_l.pos.y + 6.0], "hp": h.hp, "armor": h.armor, "ammo": h.ammo, "reserve": h.reserve, "mag": h.mag, "stash": h.stash,
 			"gun": h.gun, "shotgun": h.has_shotgun, "weapon": h.weapon, "light": h.light_on, "stance": h.stance, "facing": h.facing,
 			"bike": bikes.find(h.riding)},
 		"quest": {"id": quests.cur.get("id", ""), "step": quests.cur.get("step", 0), "prog": quests.cur.get("prog", 0), "seen": quests.cur.get("seen", []).duplicate()},
-		"town": town_id, "loot": loot.slice(0, town_loot_n).map(func(l): return [l.searched, l.get("items")]),
+		"town": town_id, "loot": loot.slice(0, town_loot_n).map(func(l): return [l.searched, l.get("items"), l.get("opened", false)]),
 		"barricades": barricades.map(func(b): return [b.c.x, b.c.y, b.v, b.hp]),
 		"bikes": bikes.map(func(b): return [b.pos.x, b.pos.y, b.facing]),
 		"zombies": zombies.filter(func(z): return not z.dead and not z.indoor).map(func(z): return [z.wpos.x, z.wpos.y, z.kind, z.hp, z.max_hp, z.spd_mult]),
@@ -1606,6 +1625,9 @@ func load_game(morning := false) -> void:
 	var s: Dictionary = d.hero
 	var h = hero
 	h.hp = s.hp
+	vest = d.get("vest", false)
+	backpack = d.get("backpack", false)
+	h.armor = float(s.get("armor", 0.0))
 	h.gun = s.gun
 	h.ammo = int(s.ammo)
 	h.reserve = int(s.reserve)
@@ -1621,6 +1643,7 @@ func load_game(morning := false) -> void:
 	var same_town: bool = int(d.get("town", 1)) == town_id
 	for i in (mini(loot.size(), d.loot.size()) if same_town else 0):
 		loot[i].searched = d.loot[i][0]
+		loot[i]["opened"] = d.loot[i].size() > 2 and d.loot[i][2]
 		loot[i].erase("items")
 		var it = d.loot[i][1]
 		if it != null:
@@ -2091,7 +2114,7 @@ func _update_lights() -> void:
 
 func _process(delta: float) -> void:
 	# mouse crosshair only while the mouse is in use (always on menus so they can be clicked)
-	var menu := home or show_help or inv_open or paused or game_over or quest_fail
+	var menu := home or show_help or inv_open or panel != "" or paused or game_over or quest_fail
 	var want := Input.MOUSE_MODE_VISIBLE if menu or (not pad_active and Time.get_ticks_msec() - mouse_move_ms < AIM_SHOW_MS) else Input.MOUSE_MODE_HIDDEN
 	if Input.mouse_mode != want:
 		Input.mouse_mode = want
@@ -2108,6 +2131,7 @@ func _process(delta: float) -> void:
 		# dead: only "Try again" works; every other control is ignored
 		show_help = false
 		inv_open = false
+		panel = ""
 		paused = false
 		time += delta
 		var ready := Time.get_ticks_msec() - over_ms > 900
@@ -2120,8 +2144,10 @@ func _process(delta: float) -> void:
 		return
 	if Input.is_action_just_pressed("back") and paused and pause_confirm:
 		pause_confirm = false
-	elif Input.is_action_just_pressed("back") and (show_help or inv_open or paused):
+	elif Input.is_action_just_pressed("back") and (show_help or inv_open or paused or panel != ""):
 		# controller B works like Esc: closes the Controls page, the inventory, or the pause screen
+		if not show_help:
+			panel = ""
 		show_help = false
 		inv_open = false
 		paused = false
@@ -2131,23 +2157,27 @@ func _process(delta: float) -> void:
 		inv_open = false
 		help_tab = -1
 	elif show_help:
-		# Settings: Tab / LB / RB switch General and Controls. General: up / down pick Music, Sounds or Updates,
-		# left / right set the level, A / Enter turns music or the update check on and off. Controls: left / right switch keyboard and controller.
+		# Settings: Tab / LB / RB switch General and Controls. General: up / down pick Music, Sounds, Updates or Auto heal,
+		# left / right set the level, A / Enter turns a switch on and off. Controls: left / right switch keyboard and controller.
 		if Input.is_action_just_pressed("inventory") or Input.is_action_just_pressed("build"):
 			set_tab = 1 - set_tab
 		var d := int(Input.is_action_just_pressed("nav_right")) - int(Input.is_action_just_pressed("nav_left"))
 		if set_tab == 0:
 			if Input.is_action_just_pressed("nav_up"):
-				set_sel = posmod(set_sel - 1, 3)
+				set_sel = posmod(set_sel - 1, 4)
 			if Input.is_action_just_pressed("nav_down"):
-				set_sel = (set_sel + 1) % 3
+				set_sel = (set_sel + 1) % 4
 			if d != 0:
 				if set_sel == 0:
 					_set_music(music_level + d, true)
 				elif set_sel == 1:
 					_set_sound(sound_level + d)
-				else:
+				elif set_sel == 2:
 					_set_update_check(d > 0)
+				else:
+					_set_auto_heal(auto_heal + d)
+			if Input.is_action_just_pressed("nav_ok") and set_sel == 3:
+				_set_auto_heal(0 if auto_heal > 0 else 5)
 			if Input.is_action_just_pressed("nav_ok") and set_sel == 2:
 				_set_update_check(not update_check)
 			if Input.is_action_just_pressed("nav_ok") and set_sel == 0:
@@ -2171,16 +2201,22 @@ func _process(delta: float) -> void:
 							_music_click(set_rows[i], m)
 						elif i == 2:
 							_set_update_check(not update_check)
+						elif i == 3 and not _music_bar_rect(set_rows[i]).grow(2).has_point(m):
+							_set_auto_heal(0 if auto_heal > 0 else 5)
 						elif _music_bar_rect(set_rows[i]).grow(2).has_point(m):
 							var bar := _music_bar_rect(set_rows[i])
-							_set_sound(int(ceil((m.x - bar.position.x) / bar.size.x * 10.0)))
-	if (Input.is_action_just_pressed("inventory") or Input.is_action_just_pressed("inventory_home")) and not game_over and not show_help and not paused and not quest_fail:
+							var level := int(ceil((m.x - bar.position.x) / bar.size.x * 10.0))
+							if i == 3:
+								_set_auto_heal(level)
+							else:
+								_set_sound(level)
+	if (Input.is_action_just_pressed("inventory") or Input.is_action_just_pressed("inventory_home")) and not game_over and not show_help and not paused and not quest_fail and panel == "":
 		inv_open = not inv_open
 		inv_sel = ["pistol", "shotgun", "bat"].find(hero.weapon)
 	elif inv_open:
 		# D-pad, left stick or arrow keys move the focus; A / Enter / E picks it
 		# cards: the three weapons (0-2, a column), then the bag slots (a grid of INV_COLS)
-		var last := 2 + BAG_SLOTS
+		var last := 2 + bag_slots()
 		if Input.is_action_just_pressed("nav_up"):
 			inv_sel = inv_sel - 1 if inv_sel <= 2 else (inv_sel - INV_COLS if inv_sel - INV_COLS >= 3 else 2)
 		if Input.is_action_just_pressed("nav_down"):
@@ -2202,15 +2238,17 @@ func _process(delta: float) -> void:
 		if show_help or inv_open:
 			show_help = false
 			inv_open = false
+		elif panel != "":
+			panel = ""
 		else:
 			paused = not paused
 			pause_confirm = false
 			pause_sel = 0
-	if Input.is_action_just_pressed("next_weapon") and not paused and not show_help:
+	if Input.is_action_just_pressed("next_weapon") and not paused and not show_help and panel == "":
 		var order := ["pistol", "shotgun", "bat"] if hero.has_shotgun else ["pistol", "bat"]
 		_equip(order[(order.find(hero.weapon) + 1) % order.size()])
 	for i in 3:
-		if Input.is_action_just_pressed("slot%d" % (i + 1)) and not paused and not show_help:
+		if Input.is_action_just_pressed("slot%d" % (i + 1)) and not paused and not show_help and panel == "":
 			_equip(["pistol", "shotgun", "bat"][i])
 	if inv_open and Input.is_action_just_pressed("goto"):
 		var m: Vector2 = hud.ctl.get_local_mouse_position()
@@ -2222,7 +2260,10 @@ func _process(delta: float) -> void:
 		_pause_tick()
 	if quest_fail and not paused and not show_help:
 		_quest_fail_tick()
-	if paused or show_help or inv_open or quest_fail:
+	var in_panel := panel != ""  # the press that closes it does nothing else
+	if in_panel and not show_help:
+		_panel_tick()
+	if paused or show_help or inv_open or quest_fail or in_panel:
 		# the world is frozen: no camera, crosshair or other game controls until it's closed
 		_update_hud()
 		fx_node.queue_redraw()
@@ -2750,8 +2791,8 @@ func _quest_target_town(t: Dictionary) -> Variant:
 				continue
 			if best_any == null or hero.wpos.distance_to(l.pos) < hero.wpos.distance_to(best_any):
 				best_any = l.pos
-			if not l.searched and (best == null or hero.wpos.distance_to(l.pos) < hero.wpos.distance_to(best)):
-				best = l.pos
+			if not l.searched and not l.get("opened", false) and (best == null or hero.wpos.distance_to(l.pos) < hero.wpos.distance_to(best)):
+				best = l.pos  # one he already opened doesn't count again before dawn
 		return best if best != null else best_any
 	if t.type in ["home", "survive", "build"]:
 		return BASE_AREA.get_center()
@@ -2781,7 +2822,7 @@ func _quest_line(t: Dictionary) -> String:
 		line += " (3 min before night)"
 	elif t.get("when", "") == "night" and not is_night:
 		line += " (wait for night)"
-	if t.type == "search" and not loot.any(func(l): return l.get("kind", "") in t.kinds and not l.searched):
+	if t.type == "search" and not loot.any(func(l): return l.get("kind", "") in t.kinds and not l.searched and not l.get("opened", false)):
 		line += " (restocks at dawn)"
 	if t.type == "reach_unseen" and quests.cur.get("spoiled", false):
 		line = "Spotted. Lose them, then come back."
@@ -2808,7 +2849,7 @@ func _draw_quest(vp: Vector2) -> void:
 	# marker: on screen, a ring on the ground and a badge with the task's icon above it;
 	# off screen, the badge sits on the screen edge with a notch toward the place and the distance under it
 	var target = _quest_target()
-	if target == null or paused or show_help or inv_open or quest_fail:
+	if target == null or paused or show_help or inv_open or quest_fail or panel != "":
 		return
 	var ct := get_viewport().get_canvas_transform()
 	var sp: Vector2 = ct * iso(target)
@@ -2983,47 +3024,217 @@ func loot_items(l: Dictionary) -> Dictionary:
 	return l.items
 
 
-func collect(l: Dictionary) -> void:
-	var it := loot_items(l)
-	l.searched = true
-	l.erase("items")
-	# only what fits in the bag comes out; the rest waits in the cache for another trip
-	var got := {}
-	for k in ["meds", "ammo", "scrap", "shells"]:
-		if k == "shells" and not hero.has_shotgun:
-			continue
-		got[k] = mini(it[k], _bag_room(k))
-		it[k] -= got[k]
-		match k:
-			"meds": meds += got[k]
-			"scrap": scrap += got[k]
-			"ammo": hero.add_reserve("pistol", got[k])
-			"shells": hero.add_reserve("shotgun", got[k])
-	var left: bool = it.ammo + it.scrap + it.meds + it.shells > 0
-	if left:
-		l.searched = false
-		l["items"] = it
+# the search is done: the cache lies open, and the player picks what to take. What's left stays for another trip.
+var loot_open := {}  # the cache the loot panel shows
+
+
+func open_loot(l: Dictionary) -> void:
+	loot_items(l)
 	var first: bool = not l.get("opened", false)
 	l["opened"] = true
-	var txt := "+%d ammo  +%d scrap" % [got.ammo, got.scrap] + ("  +%d meds" % got.meds if got.meds else "")
-	if it.shotgun and not hero.has_shotgun:
-		hero.has_shotgun = true
-		hero.stash["shotgun"] = [hero.SG_MAG, 6]
-		txt = "FOUND A SHOTGUN!  " + txt
-		show_msg("Found a shotgun! Press 2 or open Tab to equip it.")
-		sfx("pump", l.pos, 0.0)
-	elif got.get("shells", 0) > 0:
-		txt += "  +%d shells" % got.shells
-	if left:
-		txt += "  BAG FULL"
-		show_msg("Bag full. The rest stays here: use scrap on barricades or meds to make room.")
-	if l.get("room", false) and interior != null and interior.caches.all(func(c): return c.searched):
-		door_l.searched = true  # emptied: the door's marker goes out till dawn
+	if l.get("room", false) and interior != null and interior.caches.all(func(c): return c.get("opened", false)):
+		door_l["opened"] = true  # nothing in there counts for a search task any more
+	_loot_noise(l, 15.0)
+	loot_open = l
+	open_panel("loot")
 	if first:
 		searches_done += 1
 		_quest_event("search", {"kind": l.get("kind", ""), "dusk": _is_dusk()})
+
+
+# how many of k can come out of the open cache right now
+func _loot_fits(k: String) -> int:
+	var it: Dictionary = loot_open.items
+	if k == "shotgun":
+		return 1 if it.shotgun and not hero.has_shotgun else 0
+	return 0 if k == "shells" and not hero.has_shotgun else mini(it[k], _bag_room(k))
+
+
+# id: one kind of item, "all" for everything that fits, or "close"
+func _loot_pick(id: String) -> void:
+	if id == "close":
+		panel = ""
+		return
+	var l := loot_open
+	var it: Dictionary = l.items
+	var txt := ""
+	for k in (["shotgun", "meds", "ammo", "scrap", "shells"] if id == "all" else [id]):
+		var n := _loot_fits(k)
+		if n == 0:
+			continue
+		match k:
+			"meds": meds += n
+			"scrap": scrap += n
+			"ammo": hero.add_reserve("pistol", n)
+			"shells": hero.add_reserve("shotgun", n)
+			"shotgun":
+				hero.has_shotgun = true
+				hero.stash["shotgun"] = [hero.SG_MAG, 6]
+				it.shotgun = false
+				show_msg("Found a shotgun! Press 2 or open Tab to equip it.")
+		if k != "shotgun":
+			it[k] -= n
+		txt += "%s+%s" % ["  " if txt != "" else "", "SHOTGUN" if k == "shotgun" else "%d %s" % [n, k]]
+	if txt == "":
+		sfx("dry", hero.wpos, -8.0)
+		return
+	sfx("pump" if txt.contains("SHOTGUN") else "click", l.pos, -4.0)
 	fx.append({"type": "text", "pos": l.pos, "text": txt, "t": 0.0, "life": 2.0})
-	_loot_noise(l, 15.0 + 40.0 * loot_loudness(it))
+	if it.ammo + it.scrap + it.meds + it.shells > 0 or (it.shotgun and not hero.has_shotgun):
+		if id == "all":
+			panel_note = "Bag full. The rest stays here."
+		return
+	l.searched = true
+	l.erase("items")
+	panel = ""
+	if l.get("room", false) and interior != null and interior.caches.all(func(c): return c.searched):
+		door_l.searched = true  # emptied: the door's marker goes out till dawn
+
+
+# ---------- the workbench by the generator: gear made from scrap ----------
+const VEST_COST := 40
+const VEST_ARMOR := 50.0
+const VEST_PATCH := 2.0  # armor one scrap restores
+const PACK_COST := 60
+const PACK_SLOTS := 5
+const BENCH_DIST := 28.0
+var vest := false
+var backpack := false
+
+
+func bench_near(p: Vector2) -> bool:
+	return p.distance_to(CORE) < BENCH_DIST
+
+
+# scrap the next patch takes: all the vest needs, or all there is
+func _patch_cost() -> int:
+	return mini(scrap, ceili((VEST_ARMOR - hero.armor) / VEST_PATCH))
+
+
+func _bench_pick(id: String) -> void:
+	var done := ""
+	match id:
+		"close":
+			panel = ""
+			return
+		"vest":
+			if not vest and scrap >= VEST_COST:
+				scrap -= VEST_COST
+				vest = true
+				hero.armor = VEST_ARMOR
+				done = "You're wearing a scrap vest."
+			elif vest and _patch_cost() > 0:
+				var n := _patch_cost()
+				scrap -= n
+				hero.armor = minf(VEST_ARMOR, hero.armor + n * VEST_PATCH)
+				done = "Vest patched: %d / %d." % [ceili(hero.armor), int(VEST_ARMOR)]
+		"pack":
+			if not backpack and scrap >= PACK_COST:
+				scrap -= PACK_COST
+				backpack = true
+				done = "Your bag now has %d slots." % bag_slots()
+	if done == "":
+		sfx("dry", hero.wpos, -8.0)
+		return
+	panel_note = done
+	sfx("reload", hero.wpos, -4.0)
+
+
+# ---------- choice box shared by the workbench and an opened cache ----------
+var panel_sel := 0
+var panel_rows: Array = []  # [rect, id]
+var panel_note := ""
+
+
+func open_panel(what: String) -> void:
+	panel = what
+	panel_sel = 0
+	panel_note = ""
+	place_mode = false
+
+
+# rows: id, label, sub (right side), note (second line, "" for none), ok (can be picked)
+func panel_items() -> Array:
+	var out: Array = []
+	if panel == "loot":
+		var it: Dictionary = loot_open.items
+		var some := false
+		for k in ["shotgun", "meds", "ammo", "scrap", "shells"]:
+			var n: int = int(it[k])
+			if n == 0 or (k == "shotgun" and hero.has_shotgun):
+				continue
+			var fit := _loot_fits(k)
+			some = some or fit > 0
+			out.append({"id": k, "label": "Shotgun" if k == "shotgun" else "%s  x%d" % [BAG_NAMES[k][0], n], "note": "", "ok": fit > 0,
+				"sub": "take" if fit == n else ("needs a shotgun" if k == "shells" and not hero.has_shotgun else "bag full" if fit == 0 else "room for %d" % fit)})
+		out.push_front({"id": "all", "label": "TAKE ALL", "sub": "", "note": "", "ok": some})
+		out.append({"id": "close", "label": "LEAVE THE REST", "sub": "", "note": "", "ok": true})
+		return out
+	var worn: bool = vest and hero.armor < VEST_ARMOR
+	out.append({"id": "vest", "label": "PATCH THE VEST" if vest else "SCRAP VEST", "ok": _patch_cost() > 0 if vest else scrap >= VEST_COST,
+		"sub": ("%d scrap" % maxi(1, _patch_cost()) if worn else "good as new") if vest else "%d scrap" % VEST_COST,
+		"note": "Armor %d / %d. One scrap restores %d." % [ceili(hero.armor), int(VEST_ARMOR), int(VEST_PATCH)] if vest else "Takes half of each hit until its %d armor is gone." % int(VEST_ARMOR)})
+	out.append({"id": "pack", "label": "BIGGER BACKPACK", "ok": not backpack and scrap >= PACK_COST, "sub": "done" if backpack else "%d scrap" % PACK_COST,
+		"note": "%d bag slots." % bag_slots() if backpack else "%d more bag slots." % PACK_SLOTS})
+	out.append({"id": "close", "label": "CLOSE", "sub": "", "note": "", "ok": true})
+	return out
+
+
+func _panel_tick() -> void:
+	var items := panel_items()
+	panel_sel = clampi(panel_sel, 0, items.size() - 1)
+	panel_sel = posmod(panel_sel + int(Input.is_action_just_pressed("nav_down")) - int(Input.is_action_just_pressed("nav_up")), items.size())
+	var m: Vector2 = hud.ctl.get_local_mouse_position()
+	var pick := ""
+	for i in panel_rows.size():
+		if panel_rows[i][0].has_point(m):
+			if Time.get_ticks_msec() - mouse_move_ms < 100:
+				panel_sel = mini(i, items.size() - 1)
+			if Input.is_action_just_pressed("goto"):
+				pick = panel_rows[i][1]
+	if Input.is_action_just_pressed("nav_ok"):
+		pick = items[panel_sel].id
+	if pick != "":
+		panel_note = ""
+		if panel == "loot":
+			_loot_pick(pick)
+		else:
+			_bench_pick(pick)
+		if panel == "":
+			goto_t = 99.0  # a click that closes the box doesn't start a walk
+
+
+func _draw_panel(vp: Vector2) -> void:
+	var c: Control = hud.ctl
+	var items := panel_items()
+	var W := 244.0
+	var H := 48.0
+	for it in items:
+		H += (MENU_H2 if it.note != "" else MENU_H) + MENU_GAP
+	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.35))
+	var o := ((vp - Vector2(W, H)) / 2.0).floor()
+	c.draw_style_box(_sb(Color(0.07, 0.08, 0.09, 0.97), C_EDGE, 4), Rect2(o, Vector2(W, H)))
+	c.draw_rect(Rect2(o + Vector2(1, 1), Vector2(W - 2, 2)), C_AMBER)
+	_t(o + Vector2(12, 18), "WORKBENCH" if panel == "bench" else "SUPPLY CACHE", 8, C_AMBER)
+	_t(o + Vector2(0, 18), "%d scrap" % scrap if panel == "bench" else "bag %d / %d" % [_bag_stacks().size(), bag_slots()], 7, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, W - 12)
+	var y := o.y + 26
+	panel_rows.clear()
+	for i in items.size():
+		var it: Dictionary = items[i]
+		var r := Rect2(o.x + 12, y, W - 24, MENU_H2 if it.note != "" else MENU_H)
+		y += r.size.y + MENU_GAP
+		var sel := i == panel_sel
+		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if sel else Color(0.11, 0.12, 0.13), C_AMBER if sel else C_EDGE, 3), r)
+		var tx := r.position.x + 10
+		if panel == "loot" and it.id in ["shotgun", "meds", "ammo", "scrap", "shells"]:
+			_icon(it.id, Vector2(tx, r.position.y + 7))
+			tx += 14
+		_t(Vector2(tx, r.position.y + 15), it.label, 8, C_MUTE if not it.ok else (C_AMBER if sel else C_TEXT))
+		_t(r.position + Vector2(0, 15), it.sub, 7, C_TEXT if it.ok and sel else C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 10)
+		if it.note != "":
+			_t(Vector2(tx, r.position.y + 28), it.note, 7, C_TEXT if sel else C_MUTE)
+		panel_rows.append([r, it.id])
+	_t(Vector2(o.x, y + 9), panel_note if panel_note != "" else ("D-pad move   A pick   B close" if pad_active else "Arrows / mouse move   E / click pick   Esc close"), 6, C_AMBER if panel_note != "" else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
 
 
 # how much noise a cache makes, from what's in it (0..1): scrap metal and a shotgun clank, loose rounds
@@ -3470,7 +3681,7 @@ func _label(parent: Node, size: int, preset: int, align: int, margin: Vector2) -
 
 func _update_hud() -> void:
 	# modals own the screen: no messages or game-over text on top of them
-	hud.msg.visible = msg_t > 0.0 and not home and not paused and not show_help and not inv_open and not game_over and not quest_fail
+	hud.msg.visible = msg_t > 0.0 and not home and not paused and not show_help and not inv_open and not game_over and not quest_fail and panel == ""
 	hud.over.visible = false  # game over is drawn in _draw_game_over
 	hud.msg.modulate.a = clampf(msg_t, 0.0, 1.0)
 	if hud.msg.visible:
@@ -3490,6 +3701,7 @@ const C_EDGE := Color(1, 1, 1, 0.1)
 const C_TEXT := Color(0.93, 0.92, 0.89)
 const C_MUTE := Color(0.64, 0.67, 0.68)
 const C_AMBER := Color(0.85, 0.63, 0.23)
+const C_ARMOR := Color(0.5, 0.64, 0.78)
 const C_RED := Color(0.85, 0.27, 0.2)
 const C_NIGHT := Color(0.55, 0.65, 1.0)
 const C_TRACK := Color(1, 1, 1, 0.08)
@@ -3581,7 +3793,7 @@ func _icon(kind: String, p: Vector2) -> void:
 func _draw_peek(vp: Vector2) -> void:
 	# standing at a supply spot: a loot window showing what's inside before spending time (and noise) on it
 	var spot = loot_near(hero.wpos)
-	if spot == null or game_over or inv_open or paused:
+	if spot == null or game_over or inv_open or paused or panel != "":
 		return
 	var c: Control = hud.ctl
 	var it := loot_items(spot)
@@ -3645,7 +3857,7 @@ func _draw_peek(vp: Vector2) -> void:
 
 # what E (A) does right here, as a chip under Rook: drawn on the HUD so night and dark rooms don't dim it
 func _use_prompt() -> Variant:
-	if game_over or home or inv_open or paused:
+	if game_over or home or inv_open or paused or panel != "":
 		return null
 	if survivor_near(hero.wpos):
 		return ["Get them out", true]
@@ -3656,6 +3868,8 @@ func _use_prompt() -> Variant:
 		return ["Walk out the door to leave", false]
 	if loot_near(hero.wpos) == null and hero.riding == null and bike_near(hero.wpos) != null:
 		return ["Ride bike", true]
+	if loot_near(hero.wpos) == null and hero.riding == null and bench_near(hero.wpos):
+		return ["Use the workbench", true]
 	if hero.riding != null and time < ride_hint_until:
 		return ["Get off", true]
 	return null
@@ -3699,6 +3913,8 @@ func _draw_hud() -> void:
 	var hk: float = hero.hp / hero.max_hp
 	var hc := C_RED if hk > 0.3 or fmod(time, 0.6) < 0.3 else C_RED.lightened(0.4)
 	_hbar(Rect2(x + 26, y + 9, 118, 7), hk, hc)
+	if vest:  # the vest's armor, a thin bar under the health
+		_hbar(Rect2(x + 26, y + 18, 118, 3), hero.armor / VEST_ARMOR, C_ARMOR)
 	_t(Vector2(x + 148, y + 16), "%d" % hero.hp, 8, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, 20)
 
 	_t(Vector2(x, y + 33), {"pistol": "PISTOL", "shotgun": "SHOTGUN", "bat": "BAT"}[hero.weapon], 6, C_AMBER)
@@ -3772,6 +3988,8 @@ func _draw_hud() -> void:
 		c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, fade))
 	if inv_open:
 		_draw_inventory(vp)
+	if panel != "" and not paused and not game_over:
+		_draw_panel(vp)
 	if quest_fail and not paused and not game_over:
 		_draw_quest_fail(vp)
 	if paused and not game_over:
@@ -3896,7 +4114,7 @@ func _draw_game_over(vp: Vector2) -> void:
 
 const HELP := [
 	["MOVE & FIGHT", [[["L-Click"], "Walk there (hold to steer)"], [["Click Rook"], "Select, face nearest zombie"], [["W", "A", "S", "D"], "Move"], [["Shift"], "Run"], [["C"], "Crouch: harder to spot"], [["Z"], "Crawl: hardest to spot"], [["R-Click"], "Attack, equipped weapon"], [["F"], "Quick bat swing"], [["R"], "Reload"]]],
-	["SURVIVE", [[["Tab", "I"], "Inventory, switch weapon"], [["1", "2", "3"], "Pistol / shotgun / bat"], [["E"], "Search supplies (hold)"], [["E"], "Get on / off a bike"], [["H"], "Use meds"], [["B", "T"], "Build / rotate barricade"], [["Q"], "Flashlight (zombies see it)"]]],
+	["SURVIVE", [[["Tab", "I"], "Inventory, switch weapon"], [["1", "2", "3"], "Pistol / shotgun / bat"], [["E"], "Search supplies (hold)"], [["E"], "Get on / off a bike"], [["E"], "Workbench, by the generator"], [["H"], "Use meds"], [["B", "T"], "Build / rotate barricade"], [["Q"], "Flashlight (zombies see it)"]]],
 	["CAMERA", [[["Mid-drag"], "Pan the map"], [["Swipe"], "Pan (trackpad)"], [["Edge"], "Cursor at edge scrolls"], [["Scroll"], "Zoom"], [["Space"], "Back to Rook"]]],
 	["GAME", [[["Esc", "P"], "Pause, save, restart"], [["N"], "Skip to night"], [["M"], "Show / hide minimap"], [["F11"], "Fullscreen"], [["F1"], "Show / hide this"]]],
 ]
@@ -3910,7 +4128,7 @@ const WEAPONS := {
 
 
 # The bag: ammo, shells, scrap and meds take slots in stacks; loot that doesn't fit stays in the cache.
-const BAG_SLOTS := 15
+const BAG_SLOTS := 15  # plus PACK_SLOTS with the bigger backpack
 const STACK := {"meds": 3, "ammo": 30, "shells": 12, "scrap": 25}
 const BAG_NAMES := {"meds": ["Meds", "+40 HP. Click or H to use."], "ammo": ["Pistol rounds", "Loose 9 mm rounds. Click to ready the pistol."],
 	"shells": ["Shotgun shells", "Buckshot. Click to ready the shotgun."], "scrap": ["Scrap", "Builds barricades, %d a piece. Click to build." % BARRICADE_COST]}
@@ -3940,6 +4158,10 @@ func _inv_use(id: String) -> void:
 				inv_open = false
 
 
+func bag_slots() -> int:
+	return BAG_SLOTS + (PACK_SLOTS if backpack else 0)
+
+
 func _bag_count(k: String) -> int:
 	match k:
 		"meds": return meds
@@ -3964,7 +4186,7 @@ func _bag_stacks() -> Array:
 func _bag_room(k: String) -> int:
 	var n := _bag_count(k)
 	var used := _bag_stacks().size()
-	return maxi(0, BAG_SLOTS - used) * STACK[k] + (posmod(-n, STACK[k]) if n > 0 else 0)
+	return maxi(0, bag_slots() - used) * STACK[k] + (posmod(-n, STACK[k]) if n > 0 else 0)
 
 
 func _draw_inventory(vp: Vector2) -> void:
@@ -4028,17 +4250,20 @@ func _draw_inventory(vp: Vector2) -> void:
 	var sy := pr.end.y + 4
 	_icon("meds", Vector2(gx, sy))
 	_t(Vector2(gx + 12, sy + 8), "%d / %d HP" % [int(hero.hp), int(hero.max_hp)], 7, C_TEXT)
+	if vest:
+		_t(Vector2(pr.position.x, sy + 8), "Vest %d / %d" % [ceili(hero.armor), int(VEST_ARMOR)], 7, C_ARMOR if hero.armor > 0.0 else C_RED)
 	_icon("kills", Vector2(gx + 90, sy))
 	_t(Vector2(gx + 102, sy + 8), "%d kills" % kills, 7, C_TEXT)
 	# the bag
 	var stacks := _bag_stacks()
 	var by := pr.end.y + 30
 	_t(Vector2(o.x + 14, by - 6), "BAG", 7, C_MUTE)
-	_t(Vector2(o.x + 14, by - 6), "%d / %d slots" % [stacks.size(), BAG_SLOTS], 7, C_RED if stacks.size() >= BAG_SLOTS else C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 28)
+	_t(Vector2(o.x + 14, by - 6), "%d / %d slots" % [stacks.size(), bag_slots()], 7, C_RED if stacks.size() >= bag_slots() else C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 28)
 	var cols := INV_COLS
 	var cs := floorf((W - 28 - (cols - 1) * 4) / cols)
-	for n in BAG_SLOTS:
-		var r := Rect2(o.x + 14 + (n % cols) * (cs + 4), by + (n / cols) * 34, cs, 30)
+	var rh := 26.0 if backpack else 34.0  # four rows with the bigger backpack, in the same space
+	for n in bag_slots():
+		var r := Rect2(o.x + 14 + (n % cols) * (cs + 4), by + (n / cols) * rh, cs, rh - 4.0)
 		var hov := r.has_point(m)
 		c.draw_style_box(_sb(Color(0.16, 0.17, 0.18) if hov and n < stacks.size() else Color(0.11, 0.12, 0.13), C_EDGE, 3), r)
 		inv_cards.append({"id": stacks[n][0] if n < stacks.size() else "", "rect": r})
@@ -4047,7 +4272,7 @@ func _draw_inventory(vp: Vector2) -> void:
 			c.draw_set_transform(r.get_center() - Vector2(8, 10), 0.0, Vector2(2, 2))
 			_icon(kind, Vector2.ZERO)
 			c.draw_set_transform(Vector2.ZERO)
-			_t(r.position + Vector2(0, 27), "%d" % stacks[n][1], 7, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 4)
+			_t(r.position + Vector2(0, r.size.y - 3.0), "%d" % stacks[n][1], 7, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 4)
 			if hov or inv_sel == 3 + n:
 				tip = "%s x%d: %s" % [BAG_NAMES[kind][0], _bag_count(kind), BAG_NAMES[kind][1]]
 		elif hov or inv_sel == 3 + n:
@@ -4056,7 +4281,7 @@ func _draw_inventory(vp: Vector2) -> void:
 	var fr: Rect2 = inv_cards[clampi(inv_sel, 0, inv_cards.size() - 1)].rect.grow(2)
 	c.draw_rect(fr, Color(0.35, 0.95, 0.85, 0.6 + 0.4 * sin(time * 6.0)), false, 1.0)
 	# what the hovered or focused thing is
-	var ty := by + ceilf(BAG_SLOTS / float(cols)) * 34 + 4
+	var ty := by + ceilf(bag_slots() / float(cols)) * rh + 4
 	c.draw_style_box(_sb(Color(0.11, 0.12, 0.13), C_EDGE, 3), Rect2(o.x + 14, ty, W - 28, 20))
 	_t(Vector2(o.x + 20, ty + 13), tip if tip != "" else "Point at an item to see what it is.", 7, C_TEXT if tip != "" else C_MUTE)
 	var fx := o.x + 14
@@ -4156,7 +4381,7 @@ func _weapon_icon(id: String, p: Vector2, sc := 2.0) -> void:
 
 const HELP_PAD := [
 	["MOVE & FIGHT", [[["L-Stick"], "Move"], [["LT"], "Run"], [["L3"], "Tap crouch, hold crawl"], [["P1"], "Paddle: set to L3 in 8BitDo app"], [["P2"], "Paddle: set to B (bat swing)"], [["R-Stick"], "Aim; edge scrolls map"], [["RT"], "Attack, equipped weapon"], [["B"], "Quick bat swing"], [["X"], "Reload"]]],
-	["SURVIVE", [[["Y"], "Next weapon"], [["Home", "LB"], "Inventory (D-pad + A to pick)"], [["A"], "Search supplies (hold)"], [["A"], "Get on / off a bike"], [["D-Up"], "Flashlight (zombies see it)"], [["D-Down"], "Use meds"], [["RB", "RT"], "Build: R-stick aims, RT builds there"], [["D-Left"], "Rotate barricade"]]],
+	["SURVIVE", [[["Y"], "Next weapon"], [["Home", "LB"], "Inventory (D-pad + A to pick)"], [["A"], "Search supplies (hold)"], [["A"], "Get on / off a bike"], [["A"], "Workbench, by the generator"], [["D-Up"], "Flashlight (zombies see it)"], [["D-Down"], "Use meds"], [["RB", "RT"], "Build: R-stick aims, RT builds there"], [["D-Left"], "Rotate barricade"]]],
 	["CAMERA", [[["R3"], "Crosshair back to Rook"], [["R-Stick"], "Pull back: camera home"], [["Mouse"], "Pan, zoom, edge scroll"]]],
 	["GAME", [[["+"], "Pause, save, restart"], [["B"], "Back: close menu, resume"], [["Share"], "Show / hide minimap"], [["−"], "Show / hide this"]]],
 ]
@@ -4234,9 +4459,9 @@ func _draw_controls(vp: Vector2) -> void:
 	set_rows.clear()
 	help_tabs.clear()
 	if set_tab == 0:
-		# general: music, sounds and the update check, one row each
+		# general: music, sounds, the update check and auto heal, one row each
 		var aw := minf(W - 36, 320.0)
-		for i in 3:
+		for i in 4:
 			var r := Rect2(Vector2(o.x + (W - aw) / 2.0, o.y + 70 + i * 30).floor(), Vector2(aw, 22))
 			var sel := i == set_sel
 			c.draw_style_box(_sb(Color(0.25, 0.18, 0.05, 0.95) if sel else Color(0.11, 0.12, 0.13), C_AMBER if sel else C_EDGE, 3), r)
@@ -4244,15 +4469,18 @@ func _draw_controls(vp: Vector2) -> void:
 				_draw_level_row(r, "MUSIC", music_level, music_on and music_level > 0, sel)
 			elif i == 1:
 				_draw_level_row(r, "SOUNDS", sound_level, true, sel)
+			elif i == 3:
+				_draw_level_row(r, "AUTO HEAL AT", auto_heal, auto_heal > 0, sel)
 			else:
 				_t(r.position + Vector2(10, 14), "CHECK FOR UPDATES", 8, C_AMBER if sel else C_TEXT)
 				_t(r.position + Vector2(0, 14), "ON" if update_check else "OFF", 8, C_AMBER if update_check else C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, aw - 10)
 			set_rows.append(r)
-		_t(Vector2(o.x, o.y + 170), "Asks GitHub for the newest build when the game opens. Sends nothing about you or your saves." if set_sel == 2 else "Music can be switched off. Sounds only go down, never off.", 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
+		_t(Vector2(o.x, o.y + 200), ["Music can be switched off.", "Sounds only go down, never off.", "Asks GitHub for the newest build when the game opens. Sends nothing about you or your saves.",
+			("Uses a med at %d%% health or less. Meds a quest asks you to carry are left alone." % (auto_heal * 10)) if auto_heal > 0 else "Off. Pick a health level and Rook uses a med when he drops to it."][set_sel], 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
 		c.draw_rect(Rect2(o + Vector2(18, H - 24), Vector2(W - 36, 1)), C_EDGE)
 		var ax := o.x + 18
 		ax += _key(Vector2(ax, o.y + H - 18), "B" if pad_active else "F1") + 4
-		_t(Vector2(ax, o.y + H - 10), "close.   Up / down: pick.   Left / right: volume.   A / Enter: on / off.   Tab or LB / RB: switch tab.", 7, C_MUTE)
+		_t(Vector2(ax, o.y + H - 10), "close.   Up / down: pick.   Left / right: level.   A / Enter: on / off.   Tab or LB / RB: switch tab.", 7, C_MUTE)
 		return
 	# controls: keyboard / controller tabs
 	_t(o + Vector2(18, 56), "Showing:", 7, C_MUTE)

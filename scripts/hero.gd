@@ -23,6 +23,8 @@ var melee_hit := false
 var aim := Vector2(1, 1).normalized()
 var search_t := 0.0
 var hurt_t := 0.0
+var armor := 0.0  # what the vest can still take (main.VEST_ARMOR when whole)
+var heal_cd := 0.0  # wait before the next automatic med
 var flash: PointLight2D
 var light_on := false  # starts off: the beam gives Rook away, so switching it on is the player's call
 var weapon := "pistol"  # "pistol" | "shotgun" | "bat"
@@ -58,6 +60,11 @@ func tick(delta: float) -> void:
 		return
 	hurt_t -= delta
 	fire_cd -= delta
+	heal_cd -= delta
+	if main.auto_heal > 0 and heal_cd <= 0.0 and hp * 10.0 <= max_hp * main.auto_heal and main.meds > 0 and not main.meds_wanted():
+		heal_cd = 1.0
+		main._use_meds()
+		main.show_msg("Auto heal: used a med, %d left." % main.meds)
 	spr.modulate = Color(1, 0.45, 0.45) if hurt_t > 0.15 else Color.WHITE
 
 	var ctl: Dictionary = main.demo_input() if main.demo else _player_input()
@@ -70,6 +77,9 @@ func tick(delta: float) -> void:
 			pass  # went through a door, or found a survivor
 		elif main.loot_near(wpos) == null and main.bike_near(wpos) != null:
 			main.mount(main.bike_near(wpos))
+		elif main.loot_near(wpos) == null and main.bench_near(wpos):
+			main.open_panel("bench")
+			return
 	if riding != null:
 		_ride(mv, delta)
 		return
@@ -175,13 +185,12 @@ func tick(delta: float) -> void:
 		search_t += delta
 		if search_t >= 1.5:
 			search_t = 0.0
-			main.collect(spot)
+			main.open_loot(spot)
 	else:
 		search_t = 0.0
 
-	if ctl.heal and main.meds > 0 and hp < max_hp:
-		main.meds -= 1
-		hp = minf(max_hp, hp + 40.0)
+	if ctl.heal:
+		main._use_meds()
 
 	_aim_flash(delta)
 	sync()
@@ -371,6 +380,12 @@ func hurt(d: float) -> void:
 	if dead:
 		return
 	d *= main.df("dmg")
+	if armor > 0.0:  # the vest takes half of each hit until it's torn up
+		var a := minf(armor, d * 0.5)
+		armor -= a
+		d -= a
+		if armor <= 0.0:
+			main.show_msg("Your vest is torn up. Patch it at the base generator.")
 	hp -= d
 	hurt_t = 0.3
 	if riding != null:

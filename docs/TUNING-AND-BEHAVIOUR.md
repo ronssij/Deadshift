@@ -63,13 +63,13 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 - **Bat.** Hits zombies in an arc in front of Rook. Barely makes a sound, never runs out. Also the quick-swing button with any weapon.
 - **Reloading** takes a moment and makes a small noise. Riot zombies take far less damage from bullets and pellets than from the bat.
 - Weapons are switched with 1 / 2 / 3, Y on the controller, or from the inventory. A quick bar at the bottom centre always shows the three weapons (1 / 2 / 3) and meds (H) with their counts. The inventory (Tab / LB) opens as a panel over the right half of the screen and pauses the game: Rook, his three weapons (click to equip), HP and kills, then the bag grid; pointing at anything says what it is. Every bag slot can be picked with a click or the D-pad + A: meds heal, pistol rounds ready the pistol, shells ready the shotgun, scrap closes the inventory and starts building. The minimap and quick bar hide while it is open; the quick bar also hides while the game is paused.
-- The bag has 15 slots. Pistol rounds stack 30 to a slot, shotgun shells 12, scrap 25, meds 3. Searching a cache takes only what fits; the rest stays in the cache (it stays marked) for a later trip, and a BAG FULL message says so. Only the first search of a cache counts for quests. A found shotgun takes no bag slot.
+- The bag has 15 slots. Pistol rounds stack 30 to a slot, shotgun shells 12, scrap 25, meds 3. The bigger backpack from the workbench adds 5. Taking loot takes only what fits; the rest stays in the cache (it stays marked) for a later trip. Only the first search of a cache counts for quests. A found shotgun takes no bag slot.
 
 ### Searching supplies
 
 - Supply spots are spread through the town. Standing at one shows a loot window with exactly what's inside before searching.
-- Holding search for a moment collects it: ammo, scrap, sometimes meds, and once Rook has the shotgun, sometimes shells. The shotgun itself turns up early, by the 7th search at the latest.
-- Searching rattles every half second and clanks when it finishes. How loud depends on what's inside: scrap and a shotgun are loud, ammo and shells rattle, meds barely make a sound. A ring and a QUIET / NOISY / LOUD tag on screen show how far it carried.
+- Holding search for a moment opens it: ammo, scrap, sometimes meds, and once Rook has the shotgun, sometimes shells. A box lists what is inside and the game stands still while the player picks: TAKE ALL, one kind at a time, or LEAVE THE REST. Opening it is what counts as the search, so quest markers skip caches opened that day. The shotgun itself turns up early, by the 7th search at the latest.
+- Searching rattles every half second and thuds when it opens. How loud depends on what's inside: scrap and a shotgun are loud, ammo and shells rattle, meds barely make a sound. A ring and a QUIET / NOISY / LOUD tag on screen show how far it carried.
 - A searched spot stays empty until the next dawn.
 - What a spot holds depends on the place: police stations, the jail and the gun shop hold more rounds and shells; the hospital almost always holds meds; pharmacies and fire stations more often do; gas stations, garages, factories and the hardware store hold more scrap. Houses, shops, malls, schools, parks, cemeteries and the rest give the normal mix.
 - A save made on an older town layout keeps the run but starts every supply spot unsearched, since the spots belong to different buildings now.
@@ -82,7 +82,7 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 - **Fires.** Six buildings and five cars around town burn all the time, with flames, a leaning smoke column and soot on the walls (`main.gd` `BURNING`). At night they light the street around them. They are scenery: the fire hurts nobody and draws no zombies, the burning buildings hold no supplies, and no quest goes there.
 - The dead inside (counts and types per kind in `STYLES`, riot zombies in police stations and the jail, bloaters in the hospital's wards) stand asleep. They wake when Rook comes within 34 units (less crouched or crawling) or the beam lands on them, with a groan, a jolt and a "!". They don't wander or head for the base at night.
 - Zombies chasing Rook lose him at the door and wait around outside it.
-- Caches inside work like supply spots outside (same contents by kind, same bag rules). Searching every cache in a building puts out its door marker. Caches restock and the dead come back at dawn. Leaving a building keeps what was searched and who was killed for the rest of that day.
+- Caches inside work like supply spots outside (same contents by kind, same bag rules). Emptying every cache in a building puts out its door marker. Caches restock and the dead come back at dawn. Leaving a building keeps what was searched and who was killed for the rest of that day.
 - Saving inside saves Rook at the door, outside.
 
 ### Building
@@ -160,7 +160,9 @@ These are first guesses and haven't been playtested yet.
 | Walk speed while aiming or busy | at most 26 | `hero.gd` `tick` |
 | Run speed | 62 | `hero.gd` `tick` |
 | Bike speed | 80 (about 36 km/h; Rook sprints at 62) | `hero.gd` `BIKE_SPEED` |
-| Meds heal | +40 health | `hero.gd`, `main.gd` |
+| Meds heal | +40 health | `main.gd` `_use_meds` |
+| Auto heal | 50% by default; the player picks off or 10% to 90% in steps of 10 (Settings > General; A / Enter switches it off, or on at 50%); at that health or less uses one med, at most one a second; leaves meds alone while the current task is to carry them (healing by hand still works) | `hero.gd` `tick`, `main.gd` `auto_heal`, `meds_wanted` |
+| Scrap vest | 50 armor; takes half of each hit, after the difficulty's damage, until the armor is gone | `hero.gd` `hurt`, `main.gd` `VEST_ARMOR` |
 | Starting supplies | 30 scrap, 1 meds, pistol with 12 + 36 rounds | `main.gd`, `hero.gd` |
 | Turns to and highlights the nearest zombie within | 70 (keeps it to 85); one picked with the controller crosshair stays until 240 | `main.gd` `LOCK_RANGE`, `_update_lock` |
 | How far zombies notice him (share of normal), standing / crouched / crawling | 1.0 / 0.6 / 0.35 | `hero.gd` `stealth()` |
@@ -234,7 +236,7 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 | Pistol shot | 130 | `hero.gd` `_shoot` |
 | Shotgun shot | 220 | `hero.gd` `_shotgun` |
 | Searching, every 0.5 s | (8 + 32 × loudness) × random 0.4 to 1.2 | `main.gd` `loot_rummage` |
-| Finishing a search | 15 + 40 × loudness | `main.gd` `collect` |
+| Opening a cache | 15 | `main.gd` `open_loot` |
 
 ## Spawning
 
@@ -279,6 +281,9 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 | Parameter | Value | Code |
 |---|---|---|
 | Generator health | 500; the run ends when it reaches 0 | `main.gd` `CORE_MAX`, `damage_core` |
+| Workbench | within 28 of the generator, E (A) opens it; the game stands still while it's open | `main.gd` `BENCH_DIST`, `_bench_pick` |
+| Scrap vest | 40 scrap; patching it gives 2 armor per scrap (25 scrap from empty), as far as the scrap goes | `main.gd` `VEST_COST`, `VEST_PATCH` |
+| Bigger backpack | 60 scrap, once per run; 5 more bag slots (15 to 20) | `main.gd` `PACK_COST`, `PACK_SLOTS` |
 | Barricade cost | 10 scrap | `main.gd` `BARRICADE_COST` |
 | Barricade health | 150 | `main.gd` `BARRICADE_HP` |
 | Drawing order by walls | next to a long thin prop (wall, fence, gate door; over 16 long, 6 or less thick; and built barricades) a character or a newly built barricade is drawn just behind it when on its far side and just in front when on its near side, so the end of a wall no longer draws over or under the wrong side | `main.gd` `sort_y`, `thin_props` |
@@ -297,7 +302,7 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 | Music | 0 to 10, can be switched off; default 7 | `main.gd` `music_level` |
 | Sounds | 1 to 10, never off; default 8 | `main.gd` `sound_level` |
 | Music level under play | −15 dB (−6 dB on the home page) | `main.gd` `MUSIC_GAME_DB`, `MUSIC_HOME_DB` |
-| Profile (name, audio, minimap, update check) | `user://profile.cfg` | `main.gd` `PROFILE_PATH` |
+| Profile (name, audio, minimap, update check, auto heal) | `user://profile.cfg` | `main.gd` `PROFILE_PATH` |
 | Update check | on by default; once per launch, gives up after 10 s | `main.gd` `_check_update`, `update_check` |
 
 - When a built game opens, it asks GitHub for the latest release. If that release's number is higher than its own, the home page shows **NEW UPDATE AVAILABLE** above the logo; picking it opens the download page in the browser. The player installs it by hand.
