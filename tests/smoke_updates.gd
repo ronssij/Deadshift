@@ -3,6 +3,7 @@ extends SceneTree
 # Never goes online. Puts the profile back as it was.
 
 const U := preload("res://scripts/updates.gd")
+const Updater := preload("res://scripts/updater.gd")
 const PROFILE := "user://profile.cfg"
 
 var fails := 0
@@ -24,6 +25,22 @@ func _init() -> void:
 	for bad in ["", "not json", "[]", "{}", '{"tag_name": null}', '{"tag_name": 5}', '{"tag_name": "v3"}', '{"tag_name": "v1-beta"}', '{"message": "rate limit"}']:
 		check(not U.newer(bad, 1), "bad_reply " + bad)
 	check(U.this_build() == 0, "no_number_in_project")
+
+	# what the updater needs from the reply; anything odd gives nothing, and the download page is used instead
+	var sha := "ab".repeat(32)
+	var ok := {"tag_name": "v1-99", "body": "Hi\n\n## New in this build\n\n- **Vest**: takes `half`.\n  - More\n\n## Download\n\n- Mac",
+		"assets": [{"name": "deadshift-v1-99-windows.zip", "size": 5, "digest": "sha256:" + sha}, {"name": "deadshift-v1-99-mac.dmg", "size": 7, "digest": "sha256:" + sha}]}
+	var rel := U.release(JSON.stringify(ok))
+	check(rel.get("size", 0) == 7 and rel.get("sha", "") == sha, "release_file", str(rel))
+	check(rel.get("url", "") == "https://github.com/ronssij/Deadshift/releases/download/v1-99/deadshift-v1-99-mac.dmg", "release_link_is_ours", str(rel))
+	check(rel.get("notes", []) == ["Vest: takes half.", "More"], "release_notes", str(rel.get("notes")))
+	for bad in [{"tag_name": "v1-99/../../evil"}, {"assets": []}, {"assets": null}, {"assets": [{"name": "deadshift-v1-99-mac.dmg", "size": 7, "digest": null}]}, {"assets": [{"name": "deadshift-v1-99-mac.dmg", "size": 7, "digest": "sha256:zz"}]}]:
+		check(U.release(JSON.stringify(ok.merged(bad, true))).is_empty(), "odd_release " + str(bad))
+	check(Updater.app_of("/Applications/Deadshift.app/Contents/MacOS/Deadshift") == "/Applications/Deadshift.app", "finds_its_app")
+	check(Updater.app_of("/opt/homebrew/bin/godot") == "", "no_app_when_not_bundled")
+	check(Updater.app_of("/private/var/x/AppTranslocation/1/d/Deadshift.app/Contents/MacOS/Deadshift") == "", "not_from_a_quarantined_copy")
+	if OS.get_name() == "macOS":
+		await _swap_test()
 
 	var had := FileAccess.file_exists(PROFILE)
 	var was := FileAccess.get_file_as_bytes(PROFILE)
@@ -48,6 +65,20 @@ func _init() -> void:
 	m.home_new = 1
 	check(not "update" in m._home_items(), "not_over_difficulty")
 	m.home_new = 0
+
+	# the update screen: offer, progress, restart, trouble
+	m.update_rel = {"tag": "v1-99", "url": "x", "size": 66 << 20, "sha": sha, "notes": ["A thing"]}
+	m._update_open()
+	check(m._home_items() == ["upd_go", "upd_no"], "offer_screen", str(m._home_items()))
+	for st in [["get", ["upd_no"]], ["install", ["upd_wait"]], ["ready", ["upd_restart"]], ["fail", ["upd_page", "upd_no"]]]:
+		m.updater.state = st[0]
+		check(m._home_items() == st[1], "screen_" + st[0], str(m._home_items()))
+		m.hud.ctl.queue_redraw()
+		await process_frame
+		await process_frame
+		check(m.home_rows.map(func(r): return r[1]) == st[1], "buttons_" + st[0], str(m.home_rows))
+	m._update_close()
+	check(m.updater == null and "slot1" in m._home_items(), "back_to_home")
 
 	# failures say nothing
 	m.update_new = false
@@ -75,3 +106,50 @@ func _init() -> void:
 		DirAccess.remove_absolute(PROFILE)
 	print("DONE fails=%d" % fails)
 	quit(1 if fails else 0)
+
+
+# a pretend app in a pretend Applications folder, updated from a real disk image
+func _swap_test() -> void:
+	var dir := ProjectSettings.globalize_path("user://swap_test")
+	var code := Updater.sh("""exec 2>"$1.log"
+set -e
+rm -rf "$1"; mkdir -p "$1/img/Deadshift.app/Contents/MacOS" "$1/Apps/My Deadshift.app/Contents"
+cp /usr/bin/true "$1/img/Deadshift.app/Contents/MacOS/Deadshift"
+printf '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Deadshift</string><key>CFBundleIdentifier</key><string>com.ronssij.deadshift.test</string></dict></plist>' > "$1/img/Deadshift.app/Contents/Info.plist"
+codesign -s - --force "$1/img/Deadshift.app"
+echo old > "$1/Apps/My Deadshift.app/Contents/old"
+hdiutil create -quiet -ov -srcfolder "$1/img" -format UDZO "$1/new.dmg" """, [dir])
+	check(code == 0, "swap_test_set_up", FileAccess.get_file_as_string(dir + ".log"))
+	DirAccess.remove_absolute(dir + ".log")
+	var dmg := dir + "/new.dmg"
+	var app := dir + "/Apps/My Deadshift.app"
+	var u := Updater.new()
+	root.add_child(u)
+	u.app = app
+	u.rel = {"sha": "00".repeat(32), "size": 1}
+	u.file = dir + "/copy.dmg"
+	DirAccess.copy_absolute(dmg, u.file)
+	u._downloaded(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), PackedByteArray())
+	await _until(u)
+	check(u.state == "fail" and not FileAccess.file_exists(u.file), "wrong_file_is_thrown_away", u.state)
+	check(FileAccess.file_exists(app + "/Contents/old"), "app_untouched_by_wrong_file")
+	DirAccess.copy_absolute(dmg, u.file)
+	u.rel.sha = FileAccess.get_sha256(dmg)
+	u._downloaded(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), PackedByteArray())
+	await _until(u)
+	check(u.state == "ready", "new_app_is_ready", u.state)
+	check(FileAccess.file_exists(app + "/Contents/old"), "app_untouched_until_restart")
+	check(u.swap(), "swap_works")
+	check(FileAccess.file_exists(app + "/Contents/MacOS/Deadshift") and not FileAccess.file_exists(app + "/Contents/old"), "new_app_in_place")
+	# nothing to put in place: the app that was there comes back
+	check(not u.swap() and FileAccess.file_exists(app + "/Contents/MacOS/Deadshift"), "failed_swap_keeps_the_app")
+	u.queue_free()
+	Updater.sh('rm -rf "$1"', [dir])
+
+
+func _until(u) -> void:
+	for i in 1200:
+		if u.state in ["ready", "fail"]:
+			return
+		await process_frame
+		OS.delay_msec(10)
