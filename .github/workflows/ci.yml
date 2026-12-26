@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: 4.8-stable
+  GODOT_SHA256: df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get Godot
+        run: |
+          f=Godot_v${GODOT_VERSION}_linux.x86_64
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/godot.zip" "https://github.com/godotengine/godot/releases/download/$GODOT_VERSION/$f.zip"
+          echo "$GODOT_SHA256  $RUNNER_TEMP/godot.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP"
+          sudo install "$RUNNER_TEMP/$f" /usr/local/bin/godot
+
+      - name: Import assets
+        run: timeout 600 godot --headless --import --path .
+
+      # One at a time: they share save slot 3 and the profile.
+      - name: Run tests
+        run: |
+          failed=0
+          for t in tests/*.gd; do
+            echo "::group::$t"
+            timeout 180 godot --headless --path . -s "res://$t" 2>&1 | tee "$RUNNER_TEMP/out.log" || true
+            echo "::endgroup::"
+            # a script that breaks before its end prints no DONE line, so look for that, not the exit code
+            if ! grep -q '^DONE fails=0' "$RUNNER_TEMP/out.log" || grep -q '^SCRIPT ERROR' "$RUNNER_TEMP/out.log"; then
+              echo "::error file=$t::$t failed"
+              failed=1
+            fi
+          done
+          exit $failed
