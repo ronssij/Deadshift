@@ -5,3 +5,4 @@
 - Stay on version 1. Every build goes into `build/Build v1/`, told apart by its timestamp. Never create a new version folder or bump `VERSION` in `tools/build.sh` unless the user says to: the version goes up only when a release ships.
 - Builds never carry local test data. Exported builds keep saves in their own folder (Application Support/Deadshift on macOS, %APPDATA%/Deadshift on Windows), apart from the Godot editor's test saves.
 - When publishing a build on GitHub, tag the release `v<V>-<timestamp>` with that build's own timestamp and make it the latest. Installed games compare that number with theirs to show the update alert.
+- The Release workflow on GitHub (`.github/workflows/release.yml`) builds and publishes the same way. Run it with Publish on only when the user asks for a release.
