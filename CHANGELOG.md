@@ -8,15 +8,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
-- Repair the generator and mend barricades with scrap, by day, on the workbench's new BASE tab.
-- Steel barricades, opened by 50 quest points: 400 health instead of 150.
-- Spike strips, opened by 100 quest points: they hurt and slow zombies until they break.
-- A floodlight on the watchtower, opened by 200 quest points: it lights the gateway at night, and Rook aims at zombies in it from farther away.
+- Repair the generator and mend barricades with scrap by day.
+- Steel barricades with 400 health, from 50 quest points.
+- Spike strips that hurt and slow zombies, from 100 points.
+- A floodlight over the gate at night, from 200 points: Rook aims at zombies in it from farther away.
 - "Quest done" says what a quest opened. Points are never spent, and what they open survives death.
 
 ### Changed
 
-- Build mode lets you pick what to place: 1 / 2 / 3 or a click, or D-pad right on a controller.
+- Pick what to build with 1 / 2 / 3, a click or D-pad right.
 - Pressing B (RB on a controller) again in build mode rotates what you're placing instead of closing it. Esc (B on a controller) closes build mode.
 - Supply spots can't be searched while build mode is open.
 

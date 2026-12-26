@@ -1,13 +1,10 @@
 name: Release
 
 # The button: Actions > Release > Run workflow. Publishing alerts every player, so nothing starts this by itself.
+# What's new comes from [Unreleased] in CHANGELOG.md.
 on:
   workflow_dispatch:
     inputs:
-      whats_new:
-        description: "What's new for players (put | between items)"
-        required: true
-        type: string
       publish:
         description: "Publish and alert players (untick for a trial build)"
         type: boolean
@@ -41,6 +38,9 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+
+      - name: Check there is something new to tell players
+        run: ./tools/release_notes.sh v0-0 > /dev/null
 
       - name: Get Godot and its export templates
         run: |
@@ -78,10 +78,8 @@ jobs:
           ! grep -q 'SCRIPT ERROR' "$RUNNER_TEMP/app.log"
 
       - name: Write the release text
-        env:
-          WHATS_NEW: ${{ inputs.whats_new }}
         run: |
-          ./tools/release_notes.sh "$TAG" "$WHATS_NEW" > "$RUNNER_TEMP/notes.md"
+          ./tools/release_notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the trial build on this page

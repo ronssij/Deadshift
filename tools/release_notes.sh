@@ -1,8 +1,11 @@
 #!/bin/sh
-# Prints the GitHub release text for one build.
-#   ./tools/release_notes.sh v<V>-<timestamp> "First new thing | Second new thing"
+# Prints the GitHub release text for one build, with what's under [Unreleased] in CHANGELOG.md as what's new.
+#   ./tools/release_notes.sh v<V>-<timestamp> [changelog]
 set -e
-[ -n "$1" ] && [ -n "$2" ] || { echo "usage: $0 v<V>-<timestamp> \"new thing | new thing\"" >&2; exit 1; }
+[ -n "$1" ] || { echo "usage: $0 v<V>-<timestamp> [changelog]" >&2; exit 1; }
+log=${2:-$(dirname "$0")/../CHANGELOG.md}
+new=$(awk '/^## \[Unreleased\]/ { on = 1; next } /^## / || /^\[.*\]: / { on = 0 } on' "$log" | sed '/./,$!d')
+printf '%s\n' "$new" | grep -q '^- ' || { echo "Nothing under [Unreleased] in $log: write what's new there first." >&2; exit 1; }
 cat <<TEXT
 Deadshift is an isometric pixel-art zombie survival game. Scavenge the town by day, defend your base by night.
 
@@ -10,7 +13,7 @@ This is an early build.
 
 ## New in this build
 
-$(printf '%s\n' "$2" | tr '|' '\n' | sed -e 's/^ *//' -e 's/ *$//' -e '/^$/d' -e 's/^/- /')
+$new
 
 ## Download
 
