@@ -178,7 +178,7 @@ func tick(delta: float) -> void:
 
 	# search loot
 	var spot = main.loot_near(wpos)
-	if ctl.interact and spot != null:
+	if ctl.interact and spot != null and not main.place_mode:
 		# rummaging makes noise every half second while searching, as loud as the spot is
 		if int(search_t / 0.5) != int((search_t + delta) / 0.5) or search_t == 0.0:
 			main.loot_rummage(spot)

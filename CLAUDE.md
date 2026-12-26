@@ -14,3 +14,8 @@ Deadshift (this folder) is an original isometric pixel-art zombie survival game 
 ## Tuning numbers
 
 - Gameplay numbers (speeds, damage, noise, sight, spawns, loot) and how the game behaves are written in `docs/TUNING-AND-BEHAVIOUR.md` (tuning and gameplay behaviour). When you change either in the code, update that file too.
+
+## Changelog
+
+- `CHANGELOG.md` follows Keep a Changelog 1.1.0. When a change is one players notice, add a line under `[Unreleased]` (Added, Changed, Deprecated, Removed, Fixed or Security), in plain words.
+- After a build is published, move those lines to a section named after its release tag, with its date, and update the links at the bottom.

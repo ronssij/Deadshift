@@ -87,8 +87,10 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 
 ### Building
 
-- In build mode (B, or RB with a controller) the player places a barricade, rotated with T / D-left. Rook walks to the spot and builds it there.
-- A barricade costs scrap. It can't overlap buildings or other barricades, or be placed on Rook.
+- In build mode (B, or RB with a controller) the player places one of three things, picked with 1 / 2 / 3, a click on the row above the quick bar, or D-pad right: a **barricade**, a **steel barricade** or a **spike strip**. Pressing B (RB) again rotates it, and so does T / D-left. Esc, or B on the controller, closes build mode. Rook walks to the spot and builds it there. While build mode is open, supply spots don't show their box and can't be searched.
+- Each costs scrap. It can't overlap buildings, barricades or strips, and a barricade can't go on Rook.
+- **Unlocks.** Quest points open the steel barricade, the spike strip and the floodlight for good. Points are never spent, and unlocks survive death; what was built goes with the run. The "Quest done" celebration names what a quest opened.
+- **Spike strips** lie flat. Every half second each zombie on one takes damage and wears it down by one hit; on it they walk at half speed. They don't avoid it, and it doesn't turn them on Rook. It doesn't hurt him. Nearly worn out, it looks bent and bloody; then it breaks.
 - Barricades block zombies and their paths. A zombie that walks into one stops and attacks it, hitting harder than it hits Rook. A destroyed barricade falls apart and frees the way.
 
 ### Zombies
@@ -125,6 +127,8 @@ The types:
 
 - The base is a fenced block holding the generator. Night zombies head for it; each hit costs it health, and at zero the run ends.
 - The base is kept clear of day spawns, so it's the safe place to be by day.
+- **Repairs.** The workbench has two tabs, GEAR and BASE (left / right or a click). BASE repairs the generator and mends every damaged barricade in and around the base for scrap, as far as the scrap goes. Neither works at night.
+- **Floodlight.** Bought once per run on the BASE tab, it goes on the watchtower and lights the gateway from dusk to dawn. Rook aims at zombies standing in it from farther away than usual.
 
 ## Day and night
 
@@ -284,8 +288,13 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 | Workbench | within 28 of the generator, E (A) opens it; the game stands still while it's open | `main.gd` `BENCH_DIST`, `_bench_pick` |
 | Scrap vest | 40 scrap; patching it gives 2 armor per scrap (25 scrap from empty), as far as the scrap goes | `main.gd` `VEST_COST`, `VEST_PATCH` |
 | Bigger backpack | 60 scrap, once per run; 5 more bag slots (15 to 20) | `main.gd` `PACK_COST`, `PACK_SLOTS` |
-| Barricade cost | 10 scrap | `main.gd` `BARRICADE_COST` |
-| Barricade health | 150 | `main.gd` `BARRICADE_HP` |
+| Repair the generator | 1 scrap per 5 health (100 scrap from nothing), by day only | `main.gd` `REPAIR_HP` |
+| Mend barricades | 1 scrap per 15 health, all damaged ones in the base or within 80 of it, by day only | `main.gd` `MEND_HP`, `_to_mend` |
+| Unlocks (quest points) | steel barricade 50, spike strip 100, floodlight 200; the same at every difficulty | `main.gd` `UNLOCK` |
+| Barricade | 10 scrap, 150 health | `main.gd` `BUILDS` |
+| Steel barricade | 25 scrap, 400 health, same footprint; counts for build tasks | `main.gd` `BUILDS` |
+| Spike strip | 20 scrap, 40 × 16; 15 damage to each zombie on it every 0.5 s, half speed, breaks after 30 hits; its kills count for kill tasks but for no weapon; not a barricade for build tasks | `main.gd` `BUILDS`, `SPIKE_*` |
+| Floodlight | 80 scrap, once per run; lights 90 around the gateway; Rook aims at zombies in it from 140 (70 elsewhere) | `main.gd` `FLOOD_*` |
 | Drawing order by walls | next to a long thin prop (wall, fence, gate door; over 16 long, 6 or less thick; and built barricades) a character or a newly built barricade is drawn just behind it when on its far side and just in front when on its near side, so the end of a wall no longer draws over or under the wrong side | `main.gd` `sort_y`, `thin_props` |
 | Seen-through outline | when a prop drawn in front of Rook or a zombie covers any of 15 points over the body (3 across, 5 down), a tinted outline is drawn above it (Rook teal, zombies red) | `main.gd` `_occluded` |
 | Barricade placement | lamp posts, poles, trash, tires and crates (no side longer than 16) don't stop it; fences, walls and gate doors do; a blocked spot slides to the nearest free one up to 16 units away; the ghost shows where it will go, or turns red and says why (scrap, blocked, Rook in the way, barricade already there) | `main.gd` `_place_why`, `_free_spot`, `PLACE_CLUTTER`, `PLACE_SNAP` |
@@ -319,7 +328,7 @@ Rules in `scripts/quests.gd`; wiring and HUD in `main.gd` (`_quest_*`, `_draw_qu
 |---|---|---|
 | Quests per slot | 21, dealt in random order; First light always first | `Quests.QUESTS`, `deal` |
 | Tasks per quest | easy 5, medium 6, hard 7 (written tasks plus random pool tasks) | `QUESTS`, `POOL` |
-| Points | easy 10, medium 25, hard 50, times the slot's difficulty (×1, ×1.5, ×2); a score only for now | `Quests.POINTS`, `DIFF_POINTS` |
+| Points | easy 10, medium 25, hard 50, times the slot's difficulty (×1, ×1.5, ×2); never spent; they open base upgrades (see Base) | `Quests.POINTS`, `DIFF_POINTS` |
 | Dusk (for "at dusk" tasks) | the last 180 s of daylight, and all night | `DUSK_LEN` |
 | Same place | supply spots of one kind within 200 units count as one place for "go to every" | `Quests.SAME_PLACE` |
 | Reach radius | 40 world units from the marked supply spot | `Quests.REACH` |

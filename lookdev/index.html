@@ -540,6 +540,21 @@ function pickup(){
   return scaleP(P,.62);
 }
 function jersey(){return [Bx([-20,-4.5,0],[20,4.5,3.5],'#b8b4aa'),Bx([-20,-3,3.5],[20,3,8],(x,y,z)=>z>2.2&&z<3.4&&(x|0)%8<4?'#c43a2a':(vn(x/6,z/6,24)>.7?'#9a968c':'#c9c5bb'))];}  // ~1 m tall at Rook's scale
+// base upgrades (main.gd BUILDS and floodlight): welded car doors and a road sign, planks with nails and rebar (bent: worn out), a lamp rig on the watchtower
+function steel(){return [Bx([-20,-4,0],[20,4,2],'#3a3d40'),
+  Bx([-20,-2,2],[-7,2,13],(x,y,z)=>z>7&&z<10&&x>2&&x<11?'#23282c':z<1||x<1?'#4a2320':(vn(x/4,z/3,31)>.66?'#7a4a2c':'#8a2f28')),
+  Bx([-7,-2.4,2],[6,2.4,12],(x,y,z)=>(x+z)%7<3?'#d9b23a':'#26282a'),
+  Bx([6,-2,2],[20,2,13],(x,y,z)=>z>7&&z<10&&x>2&&x<12?'#23282c':z<1||x>13?'#24343c':(vn(x/4,z/3,32)>.66?'#7a4a2c':'#3f6272')),
+  Cp([-19,3.4,3],[19,3.4,7],.9,'#6b6f72'),Cp([-7,0,1],[-7,0,15],1,'#55595c'),Cp([6,0,1],[6,0,15],1,'#55595c')];}
+function spikes(bent){const P=[];
+  for(let i=0;i<3;i++){const y=-6+i*6;P.push(Bx([-20,y-1.6,0],[20,y+1.6,1.2],(x,yy,z)=>bent&&vn(x/5,i,41)>.6?'#5a1512':((x|0)%9<1?'#4a3423':(i%2?'#7a5a3a':'#6b4a30'))));}
+  for(const x of [-15,0,15])P.push(Bx([x-1.3,-8,1.2],[x+1.3,8,2],'#54402c'));
+  for(let i=0;i<20;i++){const x=-18+(i%7)*6+rnd(i,2,42)*2,y=-6+(i%3)*6,k=bent?rnd(i,3,43)*7-3.5:rnd(i,3,43)*1.6-.8,h=bent?2.5+rnd(i,4,44)*2:6+rnd(i,4,44)*2;
+    P.push(Cp([x,y,1],[x+k,y+(bent?k*.5:0),h],.55,bent&&i%3==0?'#7a1c16':i%4?'#a9aeb2':'#8a5a3a'));}
+  return P;}
+function floodRig(){const P=[Cp([15,-9,70],[15,-9,84],.9,'#3c4248'),Cp([15,9,70],[15,9,84],.9,'#3c4248'),Cp([15,-11,80],[15,11,80],.9,'#55595c')];
+  for(const y of [-7,0,7])P.push(Bx([14,y-3,77],[17,y+3,83],'#2d3236'),glow(El([17.4,y,80],[.6,2.3,2.3],'#f4f8ff')));
+  P.push(Cp([15,-9,72],[13,-13,40],.45,'#1d1f21'),Cp([13,-13,40],[12,-12,2],.45,'#1d1f21'));return P;}
 function lamp(){return [Cp([0,0,0],[0,0,72],1.1,'#3c4248'),Cy([0,0,0],2.2,3,'#3c4248'),Cp([0,0,72],[0,13,74],.8,'#3c4248'),Bx([-3,10,70],[3,18,74],'#2d3236'),glow(El([0,14,69.5],[2.4,2.8,.7],'#fff2c0'))];}
 function tlight(){return [Cp([0,0,0],[0,0,58],1.1,'#3c4248'),Cp([0,0,56],[0,16,56],.8,'#3c4248'),Bx([-2.5,14,44],[2.5,19,56],'#22262a'),glow(El([2.6,16.5,53],[.4,1.4,1.4],'#c43a2a')),El([2.6,16.5,50],[.4,1.4,1.4],'#5a4a20'),El([2.6,16.5,47],[.4,1.4,1.4],'#204a2a')];}
 function hydrant(){return [Cy([0,0,0],2.3,8,'#b8342b'),El([0,0,8.5],[2.4,2.4,1.6],'#c84a3a'),Cp([0,-3.5,5],[0,3.5,5],1,'#9a2a22')];}
@@ -754,7 +769,7 @@ function initSheets(){
 }
 
 /* ================= galleries ================= */
-const PROPS=[['Corner shop','Two floors of loot. Loud to break into.',shop,1],['Ruined house','Collapsed roof, brick rubble. Quick search, little left.',ruin,1],['Warehouse','Big score: roller door, stacked containers.',warehouse,1],['Bus wreck','Blocks the east road. Scrap and fuel.',bus,1],['Sedan','Glovebox and trunk: food, scrap, fuel.',()=>car('#a8382c'),1.5],['Burnt car','Stripped shell. Cover in a fight.',()=>car('#4a3a30',1),1.5],['Pickup','Drivable once repaired. Hauls supplies home.',pickup,1.5],['Watchtower','Height for the shooter at night.',tower,1.2],['Base wall','Corrugated sheet with hazard paint.',()=>wallSeg(40),1.5],['Chain-link fence','See-through, cheap, easy to climb.',()=>chain(40),1.5],['Container','Storage, or a wall section if you stack it.',()=>container('#2f5f7f'),1.5],['Jersey barrier','Road block. Funnels the horde.',jersey,2],['Street lamp','Lights the road if the grid is up.',lamp,1.5],['Traffic light','Dead, except the red one that still blinks.',tlight,1.5],['Campfire','Light and warmth. Draws the dead.',()=>fire(0),2.5],['Generator','Powers lamps and turrets. Burns fuel.',generator,2.5],['Sandbags','Cheap cover at the base.',()=>sandbags(4),2.5],['Supplies','Crates, barrels, tyres.',crates,2.5],['Dusty tree','Dry verge trees.',()=>dustyTree(1),1.5],['Dead tree','Wasteland marker.',()=>deadTree(2),1.5],['Rubble','Collapsed brick and concrete.',()=>rubble(4),2.5]];
+const PROPS=[['Corner shop','Two floors of loot. Loud to break into.',shop,1],['Ruined house','Collapsed roof, brick rubble. Quick search, little left.',ruin,1],['Warehouse','Big score: roller door, stacked containers.',warehouse,1],['Bus wreck','Blocks the east road. Scrap and fuel.',bus,1],['Sedan','Glovebox and trunk: food, scrap, fuel.',()=>car('#a8382c'),1.5],['Burnt car','Stripped shell. Cover in a fight.',()=>car('#4a3a30',1),1.5],['Pickup','Drivable once repaired. Hauls supplies home.',pickup,1.5],['Watchtower','Height for the shooter at night.',tower,1.2],['Base wall','Corrugated sheet with hazard paint.',()=>wallSeg(40),1.5],['Chain-link fence','See-through, cheap, easy to climb.',()=>chain(40),1.5],['Container','Storage, or a wall section if you stack it.',()=>container('#2f5f7f'),1.5],['Jersey barrier','Road block. Funnels the horde.',jersey,2],['Steel barricade','Car doors and a road sign, welded. Holds far longer.',steel,2],['Spike strip','Planks, nails and rebar. Hurts and slows the dead.',()=>spikes(0),2],['Spike strip, worn out','Bent and bloody: a few more steps and it breaks.',()=>spikes(1),2],['Floodlight rig','Bolted to the watchtower, over the gate.',()=>[...tower(),...floodRig()],1.2],['Street lamp','Lights the road if the grid is up.',lamp,1.5],['Traffic light','Dead, except the red one that still blinks.',tlight,1.5],['Campfire','Light and warmth. Draws the dead.',()=>fire(0),2.5],['Generator','Powers lamps and turrets. Burns fuel.',generator,2.5],['Sandbags','Cheap cover at the base.',()=>sandbags(4),2.5],['Supplies','Crates, barrels, tyres.',crates,2.5],['Dusty tree','Dry verge trees.',()=>dustyTree(1),1.5],['Dead tree','Wasteland marker.',()=>deadTree(2),1.5],['Rubble','Collapsed brick and concrete.',()=>rubble(4),2.5]];
 // gallery tabs: one per kind of building or place
 const PCATS=['Buildings','Shops','Gas stations','Malls','Parks','Public','Cemeteries','Vehicles and props'];
 const catOf=n=>KINDS.some(k=>k[0]==n)?'Buildings':/^Gas/.test(n)?'Gas stations':/Mall/i.test(n)?'Malls':/^Park/.test(n)?'Parks':/^Cemetery/.test(n)?'Cemeteries':
@@ -1377,7 +1392,7 @@ function weather(P,s){return P.map(p=>{if(p.e||p.t=='c'||p.c==null)return p;cons
     if(vn(h/9,zz/9+s,76)>.8)return '#7a4a2a';
     return c;};return q;});}
 for(let i=0;i<GOBJ.length;i++){const o=GOBJ[i];if(o.lamp||o.lampS||o.tl||o.fire)continue;o.P=weather(o.P,i*.37);}
-window.__DS={GOBJ,gAtGame,MAP,render,build,sprite,OBJ,HERO,ZS,HANIM,ZANIM,gAt,rgb,pbox,isHero,animsOf,nOf,bicycle,BIKE_COL,DROT};
+window.__DS={jersey,steel,spikes,floodRig,swapXY,GOBJ,gAtGame,MAP,render,build,sprite,OBJ,HERO,ZS,HANIM,ZANIM,gAt,rgb,pbox,isHero,animsOf,nOf,bicycle,BIKE_COL,DROT};
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
 }
 </script>
