@@ -21,8 +21,15 @@ const DIFF_TEXT := {"easy": "Fewer, weaker dead. More supplies.", "normal": "The
 const CORE_APPROACH := Vector2(236, 486) + BASE_OFS
 const DAY_LEN := 960.0  # 16 min
 const NIGHT_LEN := 240.0  # 4 min
-const BARRICADE_COST := 10
-const BARRICADE_HP := 150.0
+# what build mode can place. Spike strips have no health: they wear out by hits
+const BUILDS := {
+	"wood": {"name": "Barricade", "cost": 10, "hp": 150.0},
+	"steel": {"name": "Steel barricade", "cost": 25, "hp": 400.0},
+	"spikes": {"name": "Spike strip", "cost": 20},
+}
+const UPGRADE_NAMES := {"steel": "steel barricade", "spikes": "spike strip", "flood": "floodlight"}
+# quest points that open an upgrade for good; points are never spent
+const UNLOCK := {"steel": 50, "spikes": 100, "flood": 200}
 
 var ZT := {
 	"walker": {"speed": 19.0, "hp": 55.0, "dmg": 10.0, "bullet": 1.0, "w": 50},
@@ -79,7 +86,6 @@ var loot: Array = []
 var decals: Array = []
 var fx: Array = []
 var lights: Array = []
-var barricade_tex := {}
 var hud := {}
 # Pixel font (tools/make_font.py): drawn at 8 (1x) or 16 (2x) so every glyph pixel is one game pixel.
 var ui_font: FontFile = _make_ui_font()
@@ -117,6 +123,7 @@ var over_ms := 0  # restart input is ignored for a moment so a held trigger does
 var over_btn := Rect2()
 var place_mode := false
 var place_vertical := false
+var place_kind := "wood"  # a BUILDS id
 var msg_t := 0.0
 var demo := false
 var demo_built := false
@@ -582,11 +589,6 @@ func _build_props() -> void:
 			occluders.append({"rect": Rect2(s.position - Vector2(p.ax, p.ay), img.get_size()), "key": w.x + w.y, "img": img})
 		var sh := _prop_sprite("res://assets/props/p%d_sh.png" % i, Vector2(p.ax, p.ay), w)
 		shadow_node.add_child(sh)
-		# the town's jersey barriers double as the barricade sprites (lookdev: gp(jersey(),1000,1110), gp(swapXY(jersey()),760,300))
-		if w == Vector2(1000, 1110):
-			barricade_tex["h"] = i
-		elif w == Vector2(760, 300):
-			barricade_tex["v"] = i
 		if p.h >= 8 and p.fp[0] < p.fp[2]:
 			rects.append(Rect2(w.x + p.fp[0], w.y + p.fp[1], p.fp[2] - p.fp[0], p.fp[3] - p.fp[1]))
 			if p.h >= BUILDING_H and area >= BUILDING_AREA:
@@ -1688,13 +1690,14 @@ func save_game() -> void:
 	var h = hero
 	var d := {
 		"name": player_name, "day": day, "night": is_night, "phase_t": phase_t, "core_hp": core_hp,
-		"scrap": scrap, "meds": meds, "kills": kills, "searches": searches_done, "spawn": [spawn_left, spawn_total, spawn_cd], "vest": vest, "backpack": backpack,
+		"scrap": scrap, "meds": meds, "kills": kills, "searches": searches_done, "spawn": [spawn_left, spawn_total, spawn_cd], "vest": vest, "backpack": backpack, "floodlight": floodlight,
 		"hero": {"pos": [h.wpos.x, h.wpos.y] if interior == null else [door_l.pos.x, door_l.pos.y + 6.0], "hp": h.hp, "armor": h.armor, "ammo": h.ammo, "reserve": h.reserve, "mag": h.mag, "stash": h.stash,
 			"gun": h.gun, "shotgun": h.has_shotgun, "weapon": h.weapon, "light": h.light_on, "stance": h.stance, "facing": h.facing,
 			"bike": bikes.find(h.riding)},
 		"quest": {"id": quests.cur.get("id", ""), "step": quests.cur.get("step", 0), "prog": quests.cur.get("prog", 0), "seen": quests.cur.get("seen", []).duplicate()},
 		"town": town_id, "loot": loot.slice(0, town_loot_n).map(func(l): return [l.searched, l.get("items"), l.get("opened", false)]),
-		"barricades": barricades.map(func(b): return [b.c.x, b.c.y, b.v, b.hp]),
+		"barricades": barricades.map(func(b): return [b.c.x, b.c.y, b.v, b.hp, b.steel]),
+		"spikes": spikes.map(func(b): return [b.c.x, b.c.y, b.v, b.hits]),
 		"bikes": bikes.map(func(b): return [b.pos.x, b.pos.y, b.facing]),
 		"zombies": zombies.filter(func(z): return not z.dead and not z.indoor).map(func(z): return [z.wpos.x, z.wpos.y, z.kind, z.hp, z.max_hp, z.spd_mult]),
 	}
@@ -1747,7 +1750,11 @@ func load_game(morning := false) -> void:
 		if it != null:
 			loot[i]["items"] = {"ammo": int(it.ammo), "scrap": int(it.scrap), "meds": int(it.meds), "shells": int(it.shells), "shotgun": it.shotgun}
 	for b in d.barricades:
-		_add_barricade(Vector2(b[0], b[1]), b[2], b[3])
+		_add_barricade(Vector2(b[0], b[1]), b[2], b[3], b.size() > 4 and b[4])
+	for b in d.get("spikes", []):
+		_add_spikes(Vector2(b[0], b[1]), b[2], int(b[3]))
+	if d.get("floodlight", false):
+		_add_floodlight()
 	for i in mini(bikes.size(), d.bikes.size()):
 		bikes[i].pos = Vector2(d.bikes[i][0], d.bikes[i][1])
 		bikes[i].facing = int(d.bikes[i][2])
@@ -2347,7 +2354,10 @@ func _process(delta: float) -> void:
 		_equip(order[(order.find(hero.weapon) + 1) % order.size()])
 	for i in 3:
 		if Input.is_action_just_pressed("slot%d" % (i + 1)) and not paused and not show_help and panel == "":
-			_equip(["pistol", "shotgun", "bat"][i])
+			if place_mode:
+				_pick_build(BUILDS.keys()[i])
+			else:
+				_equip(["pistol", "shotgun", "bat"][i])
 	if inv_open and Input.is_action_just_pressed("goto"):
 		var m: Vector2 = hud.ctl.get_local_mouse_position()
 		for n in inv_cards.size():
@@ -2378,12 +2388,21 @@ func _process(delta: float) -> void:
 			show_msg("It's daylight. The flashlight works once it gets dark.")
 	if Input.is_action_just_pressed("skip") and not is_night:
 		phase_t = DAY_LEN
-	if Input.is_action_just_pressed("build") or Input.is_action_just_pressed("build_alt"):
+	if place_mode and Input.is_action_just_pressed("build_alt"):  # D-pad right: the next one that's open
+		var ids := BUILDS.keys().filter(unlocked)
+		_pick_build(ids[(ids.find(place_kind) + 1) % ids.size()])
+	elif Input.is_action_just_pressed("build") or Input.is_action_just_pressed("build_alt"):
 		place_mode = not place_mode
 	if Input.is_action_just_pressed("rotate"):
 		place_vertical = not place_vertical
 	if place_mode and (Input.is_action_just_pressed("goto") or (pad_active and Input.is_action_just_pressed("fire"))):
-		_order_build(cursor_world())
+		var on_row := false
+		for b in (build_rows if Input.is_action_just_pressed("goto") else []):
+			if b[0].has_point(hud.ctl.get_local_mouse_position()):
+				_pick_build(b[1])
+				on_row = true
+		if not on_row:
+			_order_build(cursor_world())
 	elif not place_mode and not hero.dead and Input.is_action_just_pressed("goto") and _mouse_on_hero():
 		# clicking Rook selects him: while selected he turns to face the nearest dead and aims at it
 		hero_selected = not hero_selected
@@ -2405,6 +2424,7 @@ func _process(delta: float) -> void:
 			hero.walk_to(target)
 			goto_mark = target
 	_tick_build_order()
+	_tick_spikes(delta)
 	if hero.goto_path.is_empty():
 		goto_mark = Vector2.INF
 	_update_lock()
@@ -2759,13 +2779,14 @@ func _quest_event(kind: String, d: Dictionary) -> void:
 	var qname: String = quests.cur.name
 	var level: String = quests.cur.level
 	var pays := quests.reward(level)
+	var open := UNLOCK.keys().filter(unlocked)
 	match quests.event(kind, d):
 		"task":
 			show_msg("Task done. Next: %s." % quests.task().text)
 			_quest_save()
 		"quest":
 			_quest_next(false)
-			_celebrate(qname, level, pays)
+			_celebrate(qname, level, pays, UNLOCK.keys().filter(func(k): return unlocked(k) and not k in open))
 			_quest_save()
 		"fail":
 			quest_fail = true
@@ -3200,6 +3221,32 @@ var vest := false
 var backpack := false
 
 
+# the base's side of the workbench
+const REPAIR_HP := 5.0  # generator health one scrap restores
+const MEND_HP := 15.0  # barricade health one scrap restores, the same rate as building one
+const FLOOD_COST := 80
+var bench_tab := 0  # 0 gear, 1 base
+var bench_tabs: Array = []  # tab rects, for clicks
+var floodlight := false
+
+
+func unlocked(id: String) -> bool:
+	return quests.points >= UNLOCK.get(id, 0)
+
+
+func _repair_cost() -> int:
+	return mini(scrap, ceili((CORE_MAX - core_hp) / REPAIR_HP))
+
+
+# damaged barricades in and around the base
+func _to_mend() -> Array:
+	return barricades.filter(func(b): return b.hp < _bar_max(b) and BASE_AREA.grow(80.0).has_point(b.c))
+
+
+func _mend_cost() -> int:
+	return mini(scrap, ceili(_to_mend().reduce(func(a, b): return a + _bar_max(b) - b.hp, 0.0) / MEND_HP))
+
+
 func bench_near(p: Vector2) -> bool:
 	return p.distance_to(CORE) < BENCH_DIST
 
@@ -3231,6 +3278,27 @@ func _bench_pick(id: String) -> void:
 				scrap -= PACK_COST
 				backpack = true
 				done = "Your bag now has %d slots." % bag_slots()
+		"repair":
+			var n := _repair_cost()
+			if not is_night and n > 0:
+				scrap -= n
+				core_hp = minf(CORE_MAX, core_hp + n * REPAIR_HP)
+				done = "Generator repaired: %d / %d." % [ceili(core_hp), int(CORE_MAX)]
+		"mend":
+			var n := _mend_cost()
+			if not is_night and n > 0:
+				scrap -= n
+				var left := n * MEND_HP
+				for b in _to_mend():
+					var add := minf(left, _bar_max(b) - b.hp)
+					b.hp += add
+					left -= add
+				done = "Barricades mended."
+		"flood":
+			if not floodlight and unlocked("flood") and scrap >= FLOOD_COST:
+				scrap -= FLOOD_COST
+				_add_floodlight()
+				done = "The floodlight is up. It comes on at dusk."
 	if done == "":
 		sfx("dry", hero.wpos, -8.0)
 		return
@@ -3268,6 +3336,18 @@ func panel_items() -> Array:
 		out.push_front({"id": "all", "label": "TAKE ALL", "sub": "", "note": "", "ok": some})
 		out.append({"id": "close", "label": "LEAVE THE REST", "sub": "", "note": "", "ok": true})
 		return out
+	if bench_tab == 1:
+		var bad := _to_mend().size()
+		for q in [["repair", "REPAIR THE GENERATOR", core_hp < CORE_MAX, _repair_cost(), "Health %d / %d. One scrap restores %d." % [ceili(core_hp), int(CORE_MAX), int(REPAIR_HP)]],
+				["mend", "MEND BARRICADES", bad > 0, _mend_cost(), "%d damaged. One scrap restores %d health." % [bad, int(MEND_HP)] if bad > 0 else "The ones round the base are sound."]]:
+			var dark: bool = is_night and q[2]
+			out.append({"id": q[0], "label": q[1], "ok": q[2] and q[3] > 0 and not dark, "sub": "%d scrap" % maxi(1, q[3]) if q[2] else "good as new",
+				"note": "Too dangerous at night. Wait for daylight." if dark else q[4]})
+		var open := unlocked("flood")
+		out.append({"id": "flood", "label": "FLOODLIGHT", "ok": open and not floodlight and scrap >= FLOOD_COST, "sub": "done" if floodlight else ("%d scrap" % FLOOD_COST if open else "%d points" % UNLOCK.flood),
+			"note": "Lights the gate at night: aim from farther." if open or floodlight else "Locked. You have %d quest points." % quests.points})
+		out.append({"id": "close", "label": "CLOSE", "sub": "", "note": "", "ok": true})
+		return out
 	var worn: bool = vest and hero.armor < VEST_ARMOR
 	out.append({"id": "vest", "label": "PATCH THE VEST" if vest else "SCRAP VEST", "ok": _patch_cost() > 0 if vest else scrap >= VEST_COST,
 		"sub": ("%d scrap" % maxi(1, _patch_cost()) if worn else "good as new") if vest else "%d scrap" % VEST_COST,
@@ -3279,6 +3359,21 @@ func panel_items() -> Array:
 
 
 func _panel_tick() -> void:
+	if panel == "bench":
+		var tab := bench_tab
+		if Input.is_action_just_pressed("nav_left"):
+			tab = 0
+		elif Input.is_action_just_pressed("nav_right"):
+			tab = 1
+		for i in bench_tabs.size():
+			if Input.is_action_just_pressed("goto") and bench_tabs[i].has_point(hud.ctl.get_local_mouse_position()):
+				tab = i
+		if tab != bench_tab:
+			bench_tab = tab
+			panel_sel = 0
+			panel_note = ""
+			panel_rows.clear()  # the old tab's rows can't be clicked any more
+			sfx("click", hero.wpos, -8.0)
 	var items := panel_items()
 	panel_sel = clampi(panel_sel, 0, items.size() - 1)
 	panel_sel = posmod(panel_sel + int(Input.is_action_just_pressed("nav_down")) - int(Input.is_action_just_pressed("nav_up")), items.size())
@@ -3309,6 +3404,8 @@ func _draw_panel(vp: Vector2) -> void:
 	var H := 48.0
 	for it in items:
 		H += (MENU_H2 if it.note != "" else MENU_H) + MENU_GAP
+	if panel == "bench":
+		H += 20.0
 	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.35))
 	var o := ((vp - Vector2(W, H)) / 2.0).floor()
 	c.draw_style_box(_sb(Color(0.07, 0.08, 0.09, 0.97), C_EDGE, 4), Rect2(o, Vector2(W, H)))
@@ -3316,6 +3413,14 @@ func _draw_panel(vp: Vector2) -> void:
 	_t(o + Vector2(12, 18), "WORKBENCH" if panel == "bench" else "SUPPLY CACHE", 8, C_AMBER)
 	_t(o + Vector2(0, 18), "%d scrap" % scrap if panel == "bench" else "bag %d / %d" % [_bag_stacks().size(), bag_slots()], 7, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, W - 12)
 	var y := o.y + 26
+	bench_tabs.clear()
+	if panel == "bench":
+		for i in 2:
+			var tr := Rect2(o.x + 12 + i * (W - 24) / 2.0, y, (W - 24) / 2.0, 16)
+			_t(tr.position + Vector2(0, 11), ["GEAR", "BASE"][i], 8, C_AMBER if i == bench_tab else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, tr.size.x)
+			c.draw_rect(Rect2(tr.position + Vector2(0, 15), Vector2(tr.size.x, 1)), C_AMBER if i == bench_tab else C_EDGE)
+			bench_tabs.append(tr)
+		y += 20
 	panel_rows.clear()
 	for i in items.size():
 		var it: Dictionary = items[i]
@@ -3332,7 +3437,7 @@ func _draw_panel(vp: Vector2) -> void:
 		if it.note != "":
 			_t(Vector2(tx, r.position.y + 28), it.note, 7, C_TEXT if sel else C_MUTE)
 		panel_rows.append([r, it.id])
-	_t(Vector2(o.x, y + 9), panel_note if panel_note != "" else ("D-pad move   A pick   B close" if pad_active else "Arrows / mouse move   E / click pick   Esc close"), 6, C_AMBER if panel_note != "" else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
+	_t(Vector2(o.x, y + 9), panel_note if panel_note != "" else (("D-pad move   A pick   B close" if pad_active else "Arrows / mouse move   E / click pick   Esc close") if panel != "bench" else ("Left / right: tab   A: pick   B: close" if pad_active else "Left / right: tab   E / click: pick   Esc: close")), 6, C_AMBER if panel_note != "" else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
 
 
 # how much noise a cache makes, from what's in it (0..1): scrap metal and a shotgun clank, loose rounds
@@ -3364,9 +3469,20 @@ const LOOT_TAG := [["QUIET", Color(0.45, 0.8, 0.5)], ["NOISY", Color(0.85, 0.63,
 
 # ---------- barricades ----------
 
-func _barricade_rect(c: Vector2, vertical: bool) -> Rect2:
-	var sz := Vector2(9, 40) if vertical else Vector2(40, 9)
+func _place_rect(c: Vector2, vertical: bool, kind := place_kind) -> Rect2:
+	var sz := Vector2(40, 16 if kind == "spikes" else 9)
+	if vertical:
+		sz = Vector2(sz.y, sz.x)
 	return Rect2(c - sz / 2.0, sz)
+
+
+func _pick_build(kind: String) -> void:
+	if unlocked(kind):
+		place_kind = kind
+		sfx("click", hero.wpos, -8.0)
+	else:
+		sfx("dry", hero.wpos, -8.0)
+		show_msg("%s: opens at %d quest points. You have %d." % [BUILDS[kind].name, UNLOCK[kind], quests.points])
 
 
 func _place_center(m: Vector2) -> Vector2:
@@ -3381,17 +3497,20 @@ func _can_place(r: Rect2, near := true, pool = null) -> bool:
 	return _place_why(r, near, pool) == ""
 
 
-# why a barricade can't go in r, or "" when it can
-func _place_why(r: Rect2, near := true, pool = null) -> String:
-	if scrap < BARRICADE_COST:
-		return "Need %d scrap" % BARRICADE_COST
+# why one can't go in r, or "" when it can
+func _place_why(r: Rect2, near := true, pool = null, kind := place_kind) -> String:
+	if scrap < BUILDS[kind].cost:
+		return "Need %d scrap" % BUILDS[kind].cost
 	if near and hero.wpos.distance_to(r.get_center()) > 60.0:
 		return "Too far"
-	if r.grow(hero.radius).has_point(hero.wpos):
+	if kind != "spikes" and r.grow(hero.radius).has_point(hero.wpos):
 		return "Rook is in the way"
 	for b in barricades:
 		if b.rect.intersects(r):
 			return "Barricade already there"
+	for b in spikes:
+		if b.rect.intersects(r):
+			return "Spikes already there"
 	for o in (rects if pool == null else pool):
 		if o.intersects(r) and maxf(o.size.x, o.size.y) > PLACE_CLUTTER:
 			return "Blocked"
@@ -3400,12 +3519,12 @@ func _place_why(r: Rect2, near := true, pool = null) -> String:
 
 # the free barricade centre nearest c (c itself when free), or null when nothing within PLACE_SNAP fits
 func _free_spot(c: Vector2, vertical: bool):
-	var area := _barricade_rect(c, vertical).grow(PLACE_SNAP + 1.0)
+	var area := _place_rect(c, vertical).grow(PLACE_SNAP + 1.0)
 	var pool: Array = []  # only the props near the cursor, so the search stays cheap
 	for o in rects:
 		if o.intersects(area):
 			pool.append(o)
-	if _can_place(_barricade_rect(c, vertical), false, pool):
+	if _can_place(_place_rect(c, vertical), false, pool):
 		return c
 	var best = null
 	var bd := INF
@@ -3414,27 +3533,27 @@ func _free_spot(c: Vector2, vertical: bool):
 		for j in range(-n, n + 1):
 			var q := c + Vector2(i, j) * 4.0
 			var d := q.distance_to(c)
-			if d <= PLACE_SNAP and d < bd and _can_place(_barricade_rect(q, vertical), false, pool):
+			if d <= PLACE_SNAP and d < bd and _can_place(_place_rect(q, vertical), false, pool):
 				best = q
 				bd = d
 	return best
 
 
 # building where the player points (mouse or right stick): Rook walks over and puts it up when he gets there
-var build_order = null  # {c, v, stand} or null
+var build_order = null  # {c, v, stand, kind} or null
 
 
 func _order_build(m: Vector2) -> void:
 	var found = _free_spot(_place_center(m), place_vertical)
 	if found == null:
 		sfx("dry", hero.wpos, -8.0)
-		show_msg("Can't build there: %s." % _place_why(_barricade_rect(_place_center(m), place_vertical), false).to_lower())
+		show_msg("Can't build there: %s." % _place_why(_place_rect(_place_center(m), place_vertical), false).to_lower())
 		return
 	var c: Vector2 = found
 	# stand beside the long side facing Rook, out of the barricade's footprint
 	var side := Vector2(1, 0) if place_vertical else Vector2(0, 1)
-	var stand: Vector2 = c + side * signf(side.dot(hero.wpos - c) + 0.001) * (hero.radius + 7.0)
-	build_order = {"c": c, "v": place_vertical, "stand": stand}
+	var stand: Vector2 = c + side * signf(side.dot(hero.wpos - c) + 0.001) * (hero.radius + (10.5 if place_kind == "spikes" else 7.0))
+	build_order = {"c": c, "v": place_vertical, "stand": stand, "kind": place_kind}
 	if hero.wpos.distance_to(stand) > 6.0:
 		hero.walk_to(stand)
 		goto_mark = stand
@@ -3449,12 +3568,9 @@ func _tick_build_order() -> void:
 	elif hero.wpos.distance_to(o.stand) < 8.0 or (hero.goto_path.is_empty() and hero.wpos.distance_to(o.c) < 40.0):
 		build_order = null
 		hero.goto_path.clear()
-		var r := _barricade_rect(o.c, o.v)
-		var why := _place_why(r)
+		var why := _place_why(_place_rect(o.c, o.v, o.kind), true, null, o.kind)
 		if why == "":
-			scrap -= BARRICADE_COST
-			_add_barricade(o.c, o.v, BARRICADE_HP)
-			_quest_event("build", {})
+			_build(o.c, o.v, o.kind)
 			sfx("hit", o.c, -6.0, 0.7)
 		else:
 			show_msg("Can't build there: %s." % why.to_lower())
@@ -3464,29 +3580,43 @@ func _tick_build_order() -> void:
 
 func _try_place(m: Vector2) -> void:
 	var c := _place_center(m)
-	var r := _barricade_rect(c, place_vertical)
-	if not _can_place(r):
-		return
-	scrap -= BARRICADE_COST
-	_add_barricade(c, place_vertical, BARRICADE_HP)
-	_quest_event("build", {})
+	if _can_place(_place_rect(c, place_vertical)):
+		_build(c, place_vertical, place_kind)
 
 
-func _add_barricade(c: Vector2, vertical: bool, hp: float) -> void:
-	var r := _barricade_rect(c, vertical)
-	var i: int = barricade_tex["v" if vertical else "h"]
-	var props: Array = JSON.parse_string(FileAccess.get_file_as_string("res://assets/props/props.json"))
-	var p: Dictionary = props[i]
-	var s := _prop_sprite("res://assets/props/p%d.png" % i, Vector2(p.ax, p.ay), c)
+func _build(c: Vector2, vertical: bool, kind: String) -> void:
+	scrap -= BUILDS[kind].cost
+	if kind == "spikes":
+		_add_spikes(c, vertical, SPIKE_HITS)
+	else:
+		_add_barricade(c, vertical, BUILDS[kind].hp, kind == "steel")
+		_quest_event("build", {})
+
+
+func _bar_max(b: Dictionary) -> float:
+	return BUILDS["steel" if b.steel else "wood"].hp
+
+
+# a sprite of something built, from assets/props/<id>.png; build.json has where each one stands
+func _build_sprite(id: String, c: Vector2, sh := "") -> Sprite2D:
+	if build_meta.is_empty():
+		build_meta = JSON.parse_string(FileAccess.get_file_as_string("res://assets/props/build.json"))
+	return _prop_sprite("res://assets/props/%s%s.png" % [id, sh], Vector2(build_meta[id][0], build_meta[id][1]), c)
+
+
+func _add_barricade(c: Vector2, vertical: bool, hp: float, steel := false) -> void:
+	var r := _place_rect(c, vertical, "wood")
+	var id := "%s_%s" % ["steel" if steel else "wood", "v" if vertical else "h"]
+	var s := _build_sprite(id, c)
 	# draw order: behind a wall or fence it's on the far side of, in front of one it's on the near side of
 	var dy := sort_y(c) - s.position.y
 	s.position.y += dy
 	s.offset.y -= dy
 	s.light_mask = 2
 	world_node.add_child(s)
-	var sh := _prop_sprite("res://assets/props/p%d_sh.png" % i, Vector2(p.ax, p.ay), c)
+	var sh := _build_sprite(id, c, "_sh")
 	shadow_node.add_child(sh)
-	var b := {"rect": r, "hp": hp, "spr": s, "sh": sh, "c": c, "v": vertical}
+	var b := {"rect": r, "hp": hp, "spr": s, "sh": sh, "c": c, "v": vertical, "steel": steel}
 	barricades.append(b)
 	thin_props.append({"r": r, "sy": s.position.y, "x": not vertical, "bar": b})  # characters sort past it like a wall
 	for cc in _cells_of(r):
@@ -3516,6 +3646,73 @@ func damage_barricade(b: Dictionary, d: float) -> void:
 			astar.set_point_weight_scale(cc, 1.0)
 		fx.append({"type": "boom", "pos": b.rect.get_center(), "r": 12.0, "t": 0.0, "life": 0.4})
 		sfx("hit", b.rect.get_center(), 4.0, 0.55)
+
+
+# ---------- spike strips: hurt and slow the dead that walk over them, until they wear out ----------
+const SPIKE_DMG := 15.0
+const SPIKE_EVERY := 0.5
+const SPIKE_SLOW := 0.5
+const SPIKE_HITS := 30
+const SPIKE_WORN := 10  # looks bent with this many hits left
+var spikes: Array = []  # {rect, c, v, hits, spr}
+var spike_t := 0.0
+var build_meta := {}
+
+
+func _add_spikes(c: Vector2, vertical: bool, hits: int) -> void:
+	var s := Sprite2D.new()
+	decal_node.add_child(s)  # flat on the ground: everyone is drawn over it
+	spikes.append({"rect": _place_rect(c, vertical, "spikes"), "c": c, "v": vertical, "hits": hits, "spr": s})
+	_spike_look(spikes[-1])
+
+
+func _spike_look(b: Dictionary) -> void:
+	var s := _build_sprite("%s_%s" % ["bent" if b.hits <= SPIKE_WORN else "spikes", "v" if b.v else "h"], b.c)
+	b.spr.queue_free()
+	b.spr = s
+	decal_node.add_child(s)
+
+
+func on_spikes(p: Vector2) -> bool:
+	return spikes.any(func(b): return b.rect.has_point(p))
+
+
+func _tick_spikes(delta: float) -> void:
+	spike_t += delta
+	if spike_t < SPIKE_EVERY:
+		return
+	spike_t = 0.0
+	for b in spikes.duplicate():
+		for z in zombies.duplicate():
+			if z.dead or not b.rect.has_point(z.wpos):
+				continue
+			z.damage(SPIKE_DMG, Vector2.ZERO, "spikes")
+			b.hits -= 1
+			if b.hits == SPIKE_WORN:
+				_spike_look(b)
+			elif b.hits <= 0:
+				spikes.erase(b)
+				b.spr.queue_free()
+				sfx("hit", b.c, -2.0, 0.7)
+				break
+
+
+# ---------- the floodlight on the watchtower, over the gateway ----------
+const FLOOD_TOWER := Vector2(60, 395) + BASE_OFS  # the tower's spot, keep in step with lookdev place(tower(),...)
+const FLOOD_SPOT := Vector2(150, 335) + BASE_OFS
+const FLOOD_R := 90.0
+const FLOOD_LOCK := 140.0  # how far Rook aims at one standing in it
+
+
+func _add_floodlight() -> void:
+	floodlight = true
+	var s := _build_sprite("flood", FLOOD_TOWER)
+	s.position.y += 0.5  # just in front of the tower it's wired to
+	s.offset.y -= 0.5
+	s.light_mask = 2
+	world_node.add_child(s)
+	_add_light(iso(FLOOD_SPOT), FLOOD_R, Color(0.95, 0.97, 1.0), 1.3, "flood")
+	_add_light(iso(FLOOD_TOWER) - Vector2(0, 88 * 0.866 * WS), 16.0, Color(0.95, 0.97, 1.0), 1.2, "flood")
 
 
 # ---------- demo (self-play for testing) ----------
@@ -3586,6 +3783,8 @@ func _update_lock() -> void:
 	lock_manual = false
 	# held a little farther out than it starts, so a zombie at the edge doesn't make him flick back and forth
 	lock_target = _nearest_zombie(hero.wpos, LOCK_RANGE + (15.0 if valid else 0.0))
+	if lock_target == null and floodlight and light_ok:  # the ones in the floodlight stand out from farther
+		lock_target = _nearest_zombie(hero.wpos, FLOOD_LOCK + (15.0 if valid else 0.0), func(z): return z.wpos.distance_to(FLOOD_SPOT) < FLOOD_R)
 
 
 func _mouse_on_hero() -> bool:
@@ -3594,11 +3793,11 @@ func _mouse_on_hero() -> bool:
 	return Rect2(-7, -28, 14, 30).has_point(m)
 
 
-func _nearest_zombie(p: Vector2, r: float):
+func _nearest_zombie(p: Vector2, r: float, ok := func(_z): return true):
 	var best = null
 	var bd := r
 	for z in zombies:
-		if not z.dead and z.wpos.distance_to(p) < bd:
+		if not z.dead and z.wpos.distance_to(p) < bd and ok.call(z):
 			bd = z.wpos.distance_to(p)
 			best = z
 	return best
@@ -3678,8 +3877,8 @@ func _draw_fx() -> void:
 		if not z.dead and (z.wpos.distance_to(hero.wpos) < 75.0 or time - z.last_hit < 4.0):
 			_zbar(iso(z.wpos) + Vector2(-8, -17 if z.kind == "crawler" else -31), z.hp / z.max_hp)
 	for b in barricades:
-		if b.hp < BARRICADE_HP:
-			_bar(iso(b.rect.get_center()) + Vector2(-10, -20), b.hp / BARRICADE_HP)
+		if b.hp < _bar_max(b):
+			_bar(iso(b.rect.get_center()) + Vector2(-10, -20), b.hp / _bar_max(b))
 	if core_hp < CORE_MAX:
 		_bar(iso(CORE) + Vector2(-12, -22), core_hp / CORE_MAX)
 
@@ -3688,13 +3887,13 @@ func _draw_fx() -> void:
 		var want := _place_center(cursor_world())
 		var found = _free_spot(want, place_vertical)
 		var ok := found != null
-		var r := _barricade_rect(found if ok else want, place_vertical)
+		var r := _place_rect(found if ok else want, place_vertical)
 		var pts := PackedVector2Array([iso(r.position), iso(Vector2(r.end.x, r.position.y)), iso(r.end), iso(Vector2(r.position.x, r.end.y))])
 		fx_node.draw_colored_polygon(pts, Color(0.3, 1, 0.4, 0.35) if ok else Color(1, 0.3, 0.3, 0.35))
 		if not ok:
 			_text(iso(r.get_center()) + Vector2(-40, -14), _place_why(r, false), Color(1, 0.55, 0.5))
 	if build_order != null:
-		var r2 := _barricade_rect(build_order.c, build_order.v)
+		var r2 := _place_rect(build_order.c, build_order.v, build_order.kind)
 		var q := PackedVector2Array([iso(r2.position), iso(Vector2(r2.end.x, r2.position.y)), iso(r2.end), iso(Vector2(r2.position.x, r2.end.y)), iso(r2.position)])
 		fx_node.draw_polyline(q, Color(1, 0.75, 0.25, 0.6 + 0.3 * sin(time * 8.0)), 1.0)
 
@@ -4057,11 +4256,9 @@ func _draw_hud() -> void:
 
 	# bottom chips
 	if place_mode and not game_over:
-		var s := ("BUILD   R-stick: aim   RT: build there (%d scrap)   D-Left: rotate   RB: exit" if pad_active else "BUILD   click: build there (%d scrap)   T: rotate   B: exit") % BARRICADE_COST
-		var w := _tw(s, 8) + 16
-		var r := Rect2((vp.x - w) / 2, vp.y - 50, w, 16)
-		c.draw_style_box(_sb(Color(0.25, 0.18, 0.05, 0.9), C_AMBER), r)
-		_t(r.position + Vector2(0, 11), s, 8, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, w)
+		_draw_build_row(vp)
+	else:
+		build_rows.clear()
 	var hp := Vector2(vp.x - 8, vp.y - 20)
 	_key(hp - Vector2(_tw("Controls", 7) + 22, 0), "−" if pad_active else "F1")
 	_t(hp + Vector2(-_tw("Controls", 7), 8), "Controls", 7, C_MUTE)
@@ -4107,9 +4304,10 @@ const CONFETTI := [Color(0.95, 0.72, 0.25), Color(0.9, 0.35, 0.25), Color(0.45, 
 var cheer := {}  # {"t","name","pts","praise","next"} while it plays
 
 
-func _celebrate(qname: String, level: String, pts: int) -> void:
+func _celebrate(qname: String, level: String, pts: int, opened := []) -> void:
 	cheer = {"t": 0.0, "name": qname, "pts": pts, "praise": PRAISE[level].pick_random() % player_name.strip_edges(),
-		"next": "Every quest is done. This town is yours." if quests.cur.is_empty() else "Next quest: %s" % quests.cur.name}
+		"next": "Every quest is done. This town is yours." if quests.cur.is_empty() else "Next quest: %s" % quests.cur.name,
+		"unlock": "" if opened.is_empty() else "Unlocked: %s" % ", ".join(opened.map(func(k): return UPGRADE_NAMES[k]))}
 	sfx("quest", hero.wpos, -3.0)
 	if pad_active:
 		Input.start_joy_vibration(0, 0.2, 0.5, 0.35)
@@ -4126,7 +4324,7 @@ func _draw_cheer(vp: Vector2) -> void:
 	var c: Control = hud.ctl
 	var t: float = cheer.t
 	var out := clampf((CHEER_LEN - t) / 0.4, 0.0, 1.0)  # fades and lifts away at the end
-	var W := maxf(250.0, maxf(_tw(cheer.praise, 8), _tw(cheer.next, 7)) + 24.0)
+	var W := maxf(250.0, maxf(_tw(cheer.praise, 8), maxf(_tw(cheer.next, 7), _tw(cheer.unlock, 8))) + 24.0)
 	var top := 80.0 - 10.0 * (1.0 - out)
 	var mid := Vector2(vp.x / 2.0, top + 25)
 	# light rays turning slowly behind the title
@@ -4137,7 +4335,7 @@ func _draw_cheer(vp: Vector2) -> void:
 			c.draw_colored_polygon(PackedVector2Array([mid, mid + Vector2.from_angle(a - 0.1) * ln, mid + Vector2.from_angle(a + 0.1) * ln]), Color(C_AMBER, 0.13 * out))
 	# the box opens out from its middle
 	var w := floorf(W * ease(clampf(t / 0.3, 0.0, 1.0), 0.3))  # no overshoot: the task panel and minimap are right beside it
-	var box := Rect2(floorf(mid.x - w / 2.0), top, w, 86)
+	var box := Rect2(floorf(mid.x - w / 2.0), top, w, 86 if cheer.unlock == "" else 101)
 	c.draw_style_box(_sb(Color(C_PANEL, 0.88 * out), Color(C_AMBER, 0.9 * out)), box)
 	# the title: letters spring in one by one, then ride a small wave, with a glint running across
 	var title := "QUEST DONE!"
@@ -4163,6 +4361,8 @@ func _draw_cheer(vp: Vector2) -> void:
 	_t(Vector2(mid.x - full / 2.0 + _tw(cheer.name, 8), top + 52), tail, 8, Color(C_AMBER.lightened(0.5 if t > 1.55 and t < 1.75 else 0.0), a1))
 	_t(Vector2(mid.x - W / 2.0, top + 66), cheer.praise, 8, Color(C_TEXT, clampf((t - 1.2) / 0.25, 0.0, 1.0) * out), HORIZONTAL_ALIGNMENT_CENTER, W)
 	_t(Vector2(mid.x - W / 2.0, top + 79), cheer.next, 7, Color(C_MUTE, clampf((t - 2.0) / 0.3, 0.0, 1.0) * out), HORIZONTAL_ALIGNMENT_CENTER, W)
+	if cheer.unlock != "":
+		_t(Vector2(mid.x - W / 2.0, top + 93), cheer.unlock, 8, Color(C_AMBER, clampf((t - 1.6) / 0.3, 0.0, 1.0) * out), HORIZONTAL_ALIGNMENT_CENTER, W)
 	# confetti: two bursts from the box's sides, falling and fluttering (worked out from t, nothing stored)
 	for i in 90:
 		var side := -1.0 if i % 2 == 0 else 1.0
@@ -4212,7 +4412,7 @@ func _draw_game_over(vp: Vector2) -> void:
 
 const HELP := [
 	["MOVE & FIGHT", [[["L-Click"], "Walk there (hold to steer)"], [["Click Rook"], "Select, face nearest zombie"], [["W", "A", "S", "D"], "Move"], [["Shift"], "Run"], [["C"], "Crouch: harder to spot"], [["Z"], "Crawl: hardest to spot"], [["R-Click"], "Attack, equipped weapon"], [["F"], "Quick bat swing"], [["R"], "Reload"]]],
-	["SURVIVE", [[["Tab", "I"], "Inventory, switch weapon"], [["1", "2", "3"], "Pistol / shotgun / bat"], [["E"], "Search supplies (hold)"], [["E"], "Get on / off a bike"], [["E"], "Workbench, by the generator"], [["H"], "Use meds"], [["B", "T"], "Build / rotate barricade"], [["Q"], "Flashlight (zombies see it)"]]],
+	["SURVIVE", [[["Tab", "I"], "Inventory, switch weapon"], [["1", "2", "3"], "Pistol / shotgun / bat"], [["E"], "Search supplies (hold)"], [["E"], "Get on / off a bike"], [["E"], "Workbench: gear, base repairs"], [["H"], "Use meds"], [["B", "T"], "Build / rotate"], [["Q"], "Flashlight (zombies see it)"]]],
 	["CAMERA", [[["Mid-drag"], "Pan the map"], [["Swipe"], "Pan (trackpad)"], [["Edge"], "Cursor at edge scrolls"], [["Scroll"], "Zoom"], [["Space"], "Back to Rook"]]],
 	["GAME", [[["Esc", "P"], "Pause, save, restart"], [["N"], "Skip to night"], [["M"], "Show / hide minimap"], [["F11"], "Fullscreen"], [["F1"], "Show / hide this"]]],
 ]
@@ -4229,7 +4429,7 @@ const WEAPONS := {
 const BAG_SLOTS := 15  # plus PACK_SLOTS with the bigger backpack
 const STACK := {"meds": 3, "ammo": 30, "shells": 12, "scrap": 25}
 const BAG_NAMES := {"meds": ["Meds", "+40 HP. Click or H to use."], "ammo": ["Pistol rounds", "Loose 9 mm rounds. Click to ready the pistol."],
-	"shells": ["Shotgun shells", "Buckshot. Click to ready the shotgun."], "scrap": ["Scrap", "Builds barricades, %d a piece. Click to build." % BARRICADE_COST]}
+	"shells": ["Shotgun shells", "Buckshot. Click to ready the shotgun."], "scrap": ["Scrap", "Builds and repairs the base. Click to build."]}
 
 
 const INV_COLS := 5
@@ -4391,6 +4591,32 @@ func _draw_inventory(vp: Vector2) -> void:
 	_t(Vector2(o.x, fy + 8), "Tab / B close", 7, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 14)
 
 
+var build_rows: Array = []  # [rect, BUILDS id], for clicks
+
+
+# build mode, above the quick bar: what can be placed, and the keys
+func _draw_build_row(vp: Vector2) -> void:
+	var c: Control = hud.ctl
+	var bw := 104.0
+	var x0 := floorf((vp.x - 3 * bw - 6) / 2.0)
+	build_rows.clear()
+	for i in BUILDS.size():
+		var id: String = BUILDS.keys()[i]
+		var r := Rect2(x0 + i * (bw + 3), vp.y - 76, bw, 24)
+		var on := id == place_kind
+		var open := unlocked(id)
+		c.draw_style_box(_sb(Color(0.25, 0.18, 0.05, 0.95) if on else Color(0.07, 0.08, 0.09, 0.9), C_AMBER if on else C_EDGE, 3), r)
+		_t(r.position + Vector2(5, 10), str(i + 1), 6, C_AMBER if on else C_MUTE)
+		_t(r.position + Vector2(14, 10), BUILDS[id].name, 7, C_TEXT if open else C_MUTE)
+		_t(r.position + Vector2(14, 20), "%d scrap" % BUILDS[id].cost if open else "at %d points" % UNLOCK[id], 6, C_MUTE if not open else (C_AMBER if scrap >= BUILDS[id].cost else C_RED))
+		build_rows.append([r, id])
+	var s := "R-stick: aim   RT: build   D-Left: rotate   D-Right: next   RB: exit" if pad_active else "Click: build there   1 2 3: pick   T: rotate   B: exit"
+	var w := _tw(s, 7) + 16
+	var r2 := Rect2(floorf((vp.x - w) / 2), vp.y - 49, w, 14)
+	c.draw_style_box(_sb(C_PANEL, C_EDGE), r2)
+	_t(r2.position + Vector2(0, 10), s, 7, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, w)
+
+
 # always-on quick bar, bottom centre: the three weapons and meds, so switching never needs the inventory
 func _draw_hotbar(vp: Vector2) -> void:
 	var c: Control = hud.ctl
@@ -4479,7 +4705,7 @@ func _weapon_icon(id: String, p: Vector2, sc := 2.0) -> void:
 
 const HELP_PAD := [
 	["MOVE & FIGHT", [[["L-Stick"], "Move"], [["LT"], "Run"], [["L3"], "Tap crouch, hold crawl"], [["P1"], "Paddle: set to L3 in 8BitDo app"], [["P2"], "Paddle: set to B (bat swing)"], [["R-Stick"], "Aim; edge scrolls map"], [["RT"], "Attack, equipped weapon"], [["B"], "Quick bat swing"], [["X"], "Reload"]]],
-	["SURVIVE", [[["Y"], "Next weapon"], [["Home", "LB"], "Inventory (D-pad + A to pick)"], [["A"], "Search supplies (hold)"], [["A"], "Get on / off a bike"], [["A"], "Workbench, by the generator"], [["D-Up"], "Flashlight (zombies see it)"], [["D-Down"], "Use meds"], [["RB", "RT"], "Build: R-stick aims, RT builds there"], [["D-Left"], "Rotate barricade"]]],
+	["SURVIVE", [[["Y"], "Next weapon"], [["Home", "LB"], "Inventory (D-pad + A to pick)"], [["A"], "Search supplies (hold)"], [["A"], "Get on / off a bike"], [["A"], "Workbench: gear, base repairs"], [["D-Up"], "Flashlight (zombies see it)"], [["D-Down"], "Use meds"], [["RB", "RT"], "Build: R-stick aims, RT builds there"], [["D-Left"], "Rotate what you build"]]],
 	["CAMERA", [[["R3"], "Crosshair back to Rook"], [["R-Stick"], "Pull back: camera home"], [["Mouse"], "Pan, zoom, edge scroll"]]],
 	["GAME", [[["+"], "Pause, save, restart"], [["B"], "Back: close menu, resume"], [["Share"], "Show / hide minimap"], [["−"], "Show / hide this"]]],
 ]

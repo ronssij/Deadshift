@@ -111,6 +111,8 @@ func tick(delta: float) -> void:
 			spd *= WALKER_CHASE  # runners and crawlers keep their pace
 		if kind == "runner" and fmod(main.time + phase, 3.0) > 2.0:
 			spd *= 0.3
+		if main.on_spikes(wpos):
+			spd *= main.SPIKE_SLOW
 		var moving := dir != Vector2.ZERO and (target != null or d > 6.0)
 		if moving:
 			move(dir * spd * delta)
@@ -253,6 +255,8 @@ func damage(amount: float, dir: Vector2, weapon := "") -> void:
 		dead = true
 		anim = ""
 		main.on_zombie_died(self)
+		return
+	if weapon == "spikes":  # nobody to blame: it keeps going where it was going
 		return
 	move(dir * 2.5)
 	target = "hero"
