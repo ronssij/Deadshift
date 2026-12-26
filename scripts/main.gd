@@ -135,6 +135,8 @@ func _ready() -> void:
 	# the intro plays once per launch, before the first home page; the music plays on every home page
 	intro = home and not Engine.has_meta("ds_intro_done")
 	Engine.set_meta("ds_intro_done", true)
+	if home:
+		_check_update()
 	if not demo:
 		_start_music(MUSIC_HOME_DB if home else MUSIC_GAME_DB)
 	show_help = false  # Controls page only on request (F1 / −); the corner hint says how to open it
@@ -768,6 +770,42 @@ func _load_profile() -> void:
 		music_on = bool(cf.get_value("audio", "music_on", true))
 		sound_level = clampi(int(cf.get_value("audio", "sound", 8)), 1, 10)
 		minimap_on = bool(cf.get_value("hud", "minimap", true))
+		update_check = bool(cf.get_value("updates", "check", true))
+
+
+# ---------- update alert: asks GitHub once per launch whether a newer build is out ----------
+const Updates := preload("res://scripts/updates.gd")
+var update_check := true  # the Settings switch, kept in the profile
+var update_new := false  # a newer build is out
+
+
+func _check_update() -> void:
+	update_new = Engine.get_meta("ds_update_new", false)
+	var build := Updates.this_build()
+	if not update_check or build <= 0 or Engine.has_meta("ds_update_new"):
+		return
+	var req := HTTPRequest.new()
+	req.timeout = 10.0
+	req.body_size_limit = 1 << 20
+	add_child(req)
+	req.request_completed.connect(_update_reply.bind(build))
+	req.request(Updates.API)
+
+
+# no internet, a refusal or an odd reply all mean no notice; the next launch asks again
+func _update_reply(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray, build: int) -> void:
+	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+		return
+	update_new = Updates.newer(body.get_string_from_utf8(), build)
+	Engine.set_meta("ds_update_new", update_new)
+
+
+func _set_update_check(on: bool) -> void:
+	update_check = on
+	var cf := ConfigFile.new()
+	cf.load(PROFILE_PATH)
+	cf.set_value("updates", "check", on)
+	cf.save(PROFILE_PATH)
 
 
 # names keep letters, digits, spaces and - ' . only (a stray key like ` doesn't end up as the name)
@@ -937,7 +975,8 @@ func _home_items() -> Array:
 	var a := []
 	for i in range(1, SLOTS + 1):
 		a.append("slot%d" % i)
-	return a + ["name", "music", "quit"]
+	# drawn above the logo, but last in the list: a reply landing late never moves what is picked
+	return a + ["name", "music", "quit"] + (["update"] if update_new and update_check else [])
 
 
 func _home_tick() -> void:
@@ -1010,6 +1049,8 @@ func _home_tick() -> void:
 			kb_sel = Vector2i.ZERO
 		"quit":
 			get_tree().quit()
+		"update":
+			OS.shell_open(Updates.PAGE)
 
 
 func _diff_back() -> void:
@@ -1180,8 +1221,8 @@ var music: AudioStreamPlayer
 var music_level := 7
 var music_on := true
 var sound_level := 8  # sound effects: volume only, 1-10, never muted
-var set_sel := 0  # Settings page focus: 0 music, 1 sounds
-var set_tab := 0  # Settings page tab: 0 audio, 1 controls
+var set_sel := 0  # Settings page focus: 0 music, 1 sounds, 2 update check
+var set_tab := 0  # Settings page tab: 0 general, 1 controls
 var set_tabs: Array = []  # tab rects, for clicks
 const MUSIC_HOME_DB := -6.0
 const MUSIC_GAME_DB := -15.0  # quieter under play, so groans and gunshots stay in front
@@ -1473,6 +1514,14 @@ func _draw_home(vp: Vector2) -> void:
 	W = MENU_W
 	for i in items.size():
 		var it: String = items[i]
+		if it == "update":
+			var ur := Rect2((vp.x - W) / 2.0, 12, W, MENU_H)
+			var us := i == home_sel
+			c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if us else C_PANEL, C_AMBER, 3), ur)
+			_t(ur.position + Vector2(10, 15), "NEW UPDATE AVAILABLE", 8, C_AMBER)
+			_t(ur.position + Vector2(0, 15), "GET IT", 8, C_TEXT if us else C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 10)
+			home_rows.append([ur, it])
+			continue
 		var qd := _slot_quests(int(it.right(1))) if it.begins_with("slot") else {}
 		var used: bool = it.begins_with("slot") and (slots[int(it.right(1)) - 1] != null or not qd.is_empty())
 		var r := Rect2((vp.x - W) / 2.0, y, W, MENU_H2 if used else MENU_H)  # a slot in use has a second line
@@ -2082,19 +2131,25 @@ func _process(delta: float) -> void:
 		inv_open = false
 		help_tab = -1
 	elif show_help:
-		# Settings: Tab / LB / RB switch Audio and Controls. Audio: up / down pick Music or Sounds,
-		# left / right set the level, A / Enter mutes music. Controls: left / right switch keyboard and controller.
+		# Settings: Tab / LB / RB switch General and Controls. General: up / down pick Music, Sounds or Updates,
+		# left / right set the level, A / Enter turns music or the update check on and off. Controls: left / right switch keyboard and controller.
 		if Input.is_action_just_pressed("inventory") or Input.is_action_just_pressed("build"):
 			set_tab = 1 - set_tab
 		var d := int(Input.is_action_just_pressed("nav_right")) - int(Input.is_action_just_pressed("nav_left"))
 		if set_tab == 0:
-			if Input.is_action_just_pressed("nav_up") or Input.is_action_just_pressed("nav_down"):
-				set_sel = 1 - set_sel
+			if Input.is_action_just_pressed("nav_up"):
+				set_sel = posmod(set_sel - 1, 3)
+			if Input.is_action_just_pressed("nav_down"):
+				set_sel = (set_sel + 1) % 3
 			if d != 0:
 				if set_sel == 0:
 					_set_music(music_level + d, true)
-				else:
+				elif set_sel == 1:
 					_set_sound(sound_level + d)
+				else:
+					_set_update_check(d > 0)
+			if Input.is_action_just_pressed("nav_ok") and set_sel == 2:
+				_set_update_check(not update_check)
 			if Input.is_action_just_pressed("nav_ok") and set_sel == 0:
 				_set_music(music_level if music_level > 0 else 5, not music_on or music_level == 0)
 		elif d != 0:
@@ -2114,6 +2169,8 @@ func _process(delta: float) -> void:
 						set_sel = i
 						if i == 0:
 							_music_click(set_rows[i], m)
+						elif i == 2:
+							_set_update_check(not update_check)
 						elif _music_bar_rect(set_rows[i]).grow(2).has_point(m):
 							var bar := _music_bar_rect(set_rows[i])
 							_set_sound(int(ceil((m.x - bar.position.x) / bar.size.x * 10.0)))
@@ -4160,11 +4217,11 @@ func _draw_controls(vp: Vector2) -> void:
 	c.draw_style_box(_sb(Color(0.07, 0.08, 0.09, 0.97), C_EDGE, 4), Rect2(o, Vector2(W, H)))
 	c.draw_rect(Rect2(o + Vector2(1, 1), Vector2(W - 2, 2)), C_AMBER)
 	_t(o + Vector2(18, 24), "SETTINGS", 14, C_TEXT)
-	# Audio | Controls tabs, top right
+	# General | Controls tabs, top right
 	set_tabs.clear()
 	var tx := o.x + W - 18
 	for i in [1, 0]:
-		var label: String = ["AUDIO", "CONTROLS"][i]
+		var label: String = ["GENERAL", "CONTROLS"][i]
 		var tw := _tw(label, 8) + 24
 		tx -= tw
 		var r := Rect2(tx, o.y + 12, tw, 18)
@@ -4177,22 +4234,25 @@ func _draw_controls(vp: Vector2) -> void:
 	set_rows.clear()
 	help_tabs.clear()
 	if set_tab == 0:
-		# audio: music and sounds, one row each
+		# general: music, sounds and the update check, one row each
 		var aw := minf(W - 36, 320.0)
-		for i in 2:
+		for i in 3:
 			var r := Rect2(Vector2(o.x + (W - aw) / 2.0, o.y + 70 + i * 30).floor(), Vector2(aw, 22))
 			var sel := i == set_sel
 			c.draw_style_box(_sb(Color(0.25, 0.18, 0.05, 0.95) if sel else Color(0.11, 0.12, 0.13), C_AMBER if sel else C_EDGE, 3), r)
 			if i == 0:
 				_draw_level_row(r, "MUSIC", music_level, music_on and music_level > 0, sel)
-			else:
+			elif i == 1:
 				_draw_level_row(r, "SOUNDS", sound_level, true, sel)
+			else:
+				_t(r.position + Vector2(10, 14), "CHECK FOR UPDATES", 8, C_AMBER if sel else C_TEXT)
+				_t(r.position + Vector2(0, 14), "ON" if update_check else "OFF", 8, C_AMBER if update_check else C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, aw - 10)
 			set_rows.append(r)
-		_t(Vector2(o.x, o.y + 140), "Music can be switched off. Sounds only go down, never off.", 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
+		_t(Vector2(o.x, o.y + 170), "Asks GitHub for the newest build when the game opens. Sends nothing about you or your saves." if set_sel == 2 else "Music can be switched off. Sounds only go down, never off.", 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
 		c.draw_rect(Rect2(o + Vector2(18, H - 24), Vector2(W - 36, 1)), C_EDGE)
 		var ax := o.x + 18
 		ax += _key(Vector2(ax, o.y + H - 18), "B" if pad_active else "F1") + 4
-		_t(Vector2(ax, o.y + H - 10), "close.   Up / down: pick.   Left / right: volume.   A / Enter: music on / off.   Tab or LB / RB: switch tab.", 7, C_MUTE)
+		_t(Vector2(ax, o.y + H - 10), "close.   Up / down: pick.   Left / right: volume.   A / Enter: on / off.   Tab or LB / RB: switch tab.", 7, C_MUTE)
 		return
 	# controls: keyboard / controller tabs
 	_t(o + Vector2(18, 56), "Showing:", 7, C_MUTE)
