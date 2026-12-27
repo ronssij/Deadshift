@@ -1698,6 +1698,7 @@ func save_game() -> void:
 		"town": town_id, "loot": loot.slice(0, town_loot_n).map(func(l): return [l.searched, l.get("items"), l.get("opened", false)]),
 		"barricades": barricades.map(func(b): return [b.c.x, b.c.y, b.v, b.hp, b.steel]),
 		"spikes": spikes.map(func(b): return [b.c.x, b.c.y, b.v, b.hits]),
+		"drops": drops.map(func(l): return [l.pos.x, l.pos.y, l.items, l.at]),
 		"bikes": bikes.map(func(b): return [b.pos.x, b.pos.y, b.facing]),
 		"zombies": zombies.filter(func(z): return not z.dead and not z.indoor).map(func(z): return [z.wpos.x, z.wpos.y, z.kind, z.hp, z.max_hp, z.spd_mult]),
 	}
@@ -1753,6 +1754,9 @@ func load_game(morning := false) -> void:
 		_add_barricade(Vector2(b[0], b[1]), b[2], b[3], b.size() > 4 and b[4])
 	for b in d.get("spikes", []):
 		_add_spikes(Vector2(b[0], b[1]), b[2], int(b[3]))
+	_clear_drops()
+	for l in d.get("drops", []) if same_town else []:
+		_add_drop(Vector2(l[0], l[1]), {"ammo": int(l[2].ammo), "scrap": int(l[2].scrap), "meds": int(l[2].meds), "shells": int(l[2].shells), "shotgun": false}, int(l[3]))
 	if d.get("floodlight", false):
 		_add_floodlight()
 	for i in mini(bikes.size(), d.bikes.size()):
@@ -1985,6 +1989,7 @@ func enter(d: Dictionary) -> void:
 	cam.limit_right = 10000000
 	cam.limit_bottom = 10000000
 	_move_party(interior.spawn)
+	_show_drops()
 	edge_rect.visible = false
 	fade = 1.0
 	sfx("click", hero.wpos, -4.0, 0.6)
@@ -2015,6 +2020,7 @@ func leave() -> void:
 	edge_rect.visible = true
 	fade = 1.0
 	door_l = null
+	_show_drops()
 
 
 # Rook, and the survivor if they're following, to a new spot (through a door)
@@ -2247,12 +2253,13 @@ func _process(delta: float) -> void:
 		_update_hud()
 		fx_node.queue_redraw()
 		return
+	var bag_was_open := inv_open  # the press that closes the bag does nothing in the cache under it
 	if Input.is_action_just_pressed("back") and paused and pause_confirm:
 		pause_confirm = false
 	elif Input.is_action_just_pressed("back") and (show_help or inv_open or paused or panel != "" or place_mode):
 		# controller B works like Esc: closes the Controls page, the inventory, the pause screen, or build mode
 		place_mode = false
-		if not show_help:
+		if not show_help and not inv_open:
 			panel = ""
 		show_help = false
 		inv_open = false
@@ -2316,7 +2323,7 @@ func _process(delta: float) -> void:
 								_set_auto_heal(level)
 							else:
 								_set_sound(level)
-	if (Input.is_action_just_pressed("inventory") or Input.is_action_just_pressed("inventory_home")) and not game_over and not show_help and not paused and not quest_fail and panel == "":
+	if (Input.is_action_just_pressed("inventory") or Input.is_action_just_pressed("inventory_home")) and not game_over and not show_help and not paused and not quest_fail and panel in ["", "loot"]:
 		inv_open = not inv_open
 		inv_sel = ["pistol", "shotgun", "bat"].find(hero.weapon)
 	elif inv_open:
@@ -2334,6 +2341,12 @@ func _process(delta: float) -> void:
 		inv_sel = clampi(inv_sel, 0, last)
 		if Input.is_action_just_pressed("nav_ok") and inv_sel < inv_cards.size():
 			_inv_use(inv_cards[inv_sel].id)
+		elif Input.is_action_just_pressed("reload"):
+			var at: Vector2 = hud.ctl.get_local_mouse_position()
+			for n in inv_cards.size():  # with the mouse: what it points at
+				if not pad_active and inv_cards[n].rect.has_point(at) and Time.get_ticks_msec() - mouse_move_ms < 3000:
+					inv_sel = n
+			_drop_slot(inv_sel - 3)
 	if Input.is_action_just_pressed("minimap") and not game_over and not show_help and not paused:
 		minimap_on = not minimap_on
 		var cf := ConfigFile.new()
@@ -2367,12 +2380,17 @@ func _process(delta: float) -> void:
 			if inv_cards[n].rect.has_point(m):
 				inv_sel = n
 				_inv_use(inv_cards[n].id)
+	elif inv_open and not pad_active and Input.is_action_just_pressed("fire"):  # right click
+		for n in inv_cards.size():
+			if inv_cards[n].rect.has_point(hud.ctl.get_local_mouse_position()):
+				inv_sel = n
+				_drop_slot(n - 3)
 	if paused and not show_help:
 		_pause_tick()
 	if quest_fail and not paused and not show_help:
 		_quest_fail_tick()
 	var in_panel := panel != ""  # the press that closes it does nothing else
-	if in_panel and not show_help:
+	if in_panel and not show_help and not inv_open and not bag_was_open:
 		_panel_tick()
 	if paused or show_help or inv_open or quest_fail or in_panel:
 		# the world is frozen: no camera, crosshair or other game controls until it's closed
@@ -3143,11 +3161,81 @@ func show_msg(s: String) -> void:
 
 func loot_near(p: Vector2):
 	if is_night:
-		return null
+		return _drop_near(p)
 	for l in loot:
 		if not l.searched and not l.get("door", false) and l.pos.distance_to(p) < 16.0:
 			return l
+	return _drop_near(p)
+
+
+# ---------- things Rook dropped: a sack on the ground, opened like a cache, that stays until it's emptied ----------
+var drops: Array = []  # {pos, items, searched, opened, at: door index of the building it lies in or -1, spr}
+
+
+# a pile gives way to anything else E does here
+func _drop_near(p: Vector2):
+	if door_near(p) != null or bench_near(p) or bike_near(p) != null or survivor_near(p):
+		return null
+	for l in drops:
+		if l.at == _here() and l.pos.distance_to(p) < 16.0:
+			return l
 	return null
+
+
+func _here() -> int:
+	return -1 if interior == null else loot.find(door_l)
+
+
+func _drop(k: String, n: int) -> void:
+	match k:
+		"meds": meds -= n
+		"scrap": scrap -= n
+		"ammo": hero.add_reserve("pistol", -n)
+		"shells": hero.add_reserve("shotgun", -n)
+	var l = _drop_near(hero.wpos)
+	if l == null:
+		l = _add_drop(_drop_spot(), {"ammo": 0, "scrap": 0, "meds": 0, "shells": 0, "shotgun": false}, _here())
+	l.items[k] += n
+	sfx("click", hero.wpos, -4.0, 0.7)
+	fx.append({"type": "text", "pos": l.pos, "text": "-%d %s" % [n, k], "t": 0.0, "life": 2.0})
+
+
+# at Rook's feet, or the nearest free ground where a pile can be reached without E doing something else
+func _drop_spot() -> Vector2:
+	for r in [0.0, 12.0, 20.0, 28.0, 36.0, 44.0]:
+		for i in (8 if r > 0.0 else 1):
+			var p: Vector2 = hero.wpos + Vector2.from_angle(i * PI / 4) * r
+			if door_near(p) != null or bench_near(p) or bike_near(p) != null or push_out(p, hero.radius).distance_to(p) > 0.5:
+				continue
+			var way := 0.0
+			var last: Vector2 = hero.wpos
+			for q in find_path(hero.wpos, p):
+				way += last.distance_to(q)
+				last = q
+			if r == 0.0 or (last.distance_to(p) < 8.0 and way < r + 24.0):  # not over a wall
+				return p
+	return hero.wpos
+
+
+func _add_drop(p: Vector2, items: Dictionary, at: int) -> Dictionary:
+	var s := _build_sprite("sack", p)
+	s.light_mask = 2
+	world_node.add_child(s)
+	drops.append({"pos": p, "items": items, "searched": false, "opened": true, "at": at, "spr": s})
+	_show_drops()
+	return drops[-1]
+
+
+# every building's inside is the same place on the map: only this one's piles show
+func _show_drops() -> void:
+	for l in drops:
+		l.spr.visible = l.at == _here()
+
+
+func _clear_drops() -> void:
+	for l in drops:
+		l.spr.queue_free()
+	drops.clear()
 
 
 func loot_items(l: Dictionary) -> Dictionary:
@@ -3227,11 +3315,15 @@ func _loot_pick(id: String) -> void:
 	fx.append({"type": "text", "pos": l.pos, "text": txt, "t": 0.0, "life": 2.0})
 	if it.ammo + it.scrap + it.meds + it.shells > 0 or (it.shotgun and not hero.has_shotgun):
 		if id == "all":
-			panel_note = "Bag full. The rest stays here."
+			panel_note = "Bag full. %s opens it to make room." % ("LB" if pad_active else "Tab")
+		return
+	panel = ""
+	if drops.has(l):
+		l.spr.queue_free()
+		drops.erase(l)
 		return
 	l.searched = true
 	l.erase("items")
-	panel = ""
 	if l.get("room", false) and interior != null and interior.caches.all(func(c): return c.searched):
 		door_l.searched = true  # emptied: the door's marker goes out till dawn
 
@@ -3436,7 +3528,7 @@ func _draw_panel(vp: Vector2) -> void:
 	var o := ((vp - Vector2(W, H)) / 2.0).floor()
 	c.draw_style_box(_sb(Color(0.07, 0.08, 0.09, 0.97), C_EDGE, 4), Rect2(o, Vector2(W, H)))
 	c.draw_rect(Rect2(o + Vector2(1, 1), Vector2(W - 2, 2)), C_AMBER)
-	_t(o + Vector2(12, 18), "WORKBENCH" if panel == "bench" else "SUPPLY CACHE", 8, C_AMBER)
+	_t(o + Vector2(12, 18), "WORKBENCH" if panel == "bench" else ("DROPPED THINGS" if drops.has(loot_open) else "SUPPLY CACHE"), 8, C_AMBER)
 	_t(o + Vector2(0, 18), "%d scrap" % scrap if panel == "bench" else "bag %d / %d" % [_bag_stacks().size(), bag_slots()], 7, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, W - 12)
 	var y := o.y + 26
 	bench_tabs.clear()
@@ -3463,7 +3555,7 @@ func _draw_panel(vp: Vector2) -> void:
 		if it.note != "":
 			_t(Vector2(tx, r.position.y + 28), it.note, 7, C_TEXT if sel else C_MUTE)
 		panel_rows.append([r, it.id])
-	_t(Vector2(o.x, y + 9), panel_note if panel_note != "" else (("D-pad move   A pick   B close" if pad_active else "Arrows / mouse move   E / click pick   Esc close") if panel != "bench" else ("Left / right: tab   A: pick   B: close" if pad_active else "Left / right: tab   E / click: pick   Esc: close")), 6, C_AMBER if panel_note != "" else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
+	_t(Vector2(o.x, y + 9), panel_note if panel_note != "" else (("A: pick   LB: open the bag   B: close" if pad_active else "E / click: pick   Tab: open the bag   Esc: close") if panel != "bench" else ("Left / right: tab   A: pick   B: close" if pad_active else "Left / right: tab   E / click: pick   Esc: close")), 6, C_AMBER if panel_note != "" else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
 
 
 # how much noise a cache makes, from what's in it (0..1): scrap metal and a shotgun clank, loose rounds
@@ -3890,8 +3982,10 @@ func _draw_fx() -> void:
 	if not is_night:
 		for l in loot:
 			if not l.searched and fog_seen(l.pos):  # spots out in unexplored fog stay hidden
-				var p := iso(l.pos) + Vector2(0, -10 + 2.0 * sin(time * 3.0))
-				fx_node.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -3), p + Vector2(3, 0), p + Vector2(0, 3), p + Vector2(-3, 0)]), Color(1, 0.8, 0.25))
+				_loot_mark(l.pos)
+	for l in drops:
+		if l.at == _here() and (interior != null or fog_seen(l.pos)):
+			_loot_mark(l.pos)
 	var spot = loot_near(hero.wpos)
 	if spot != null and not game_over:
 		var hp := iso(hero.wpos)
@@ -4113,6 +4207,12 @@ func _icon(kind: String, p: Vector2) -> void:
 			c.draw_rect(Rect2(p + Vector2(4.5, 2), Vector2(1.5, 1.5)), C_PANEL)
 
 
+# the amber diamond that floats over something to pick up
+func _loot_mark(w: Vector2) -> void:
+	var p := iso(w) + Vector2(0, -10 + 2.0 * sin(time * 3.0))
+	fx_node.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -3), p + Vector2(3, 0), p + Vector2(0, 3), p + Vector2(-3, 0)]), Color(1, 0.8, 0.25))
+
+
 var peek_r := Rect2()  # the supply box on screen, empty when it isn't shown
 
 
@@ -4127,10 +4227,12 @@ func _draw_peek(vp: Vector2) -> void:
 	var slots := []
 	if it.shotgun:
 		slots.append(["shotgun", "", "SHOTGUN", true])
-	slots.append(["ammo", "%d" % it.ammo, "AMMO", false])
+	if it.ammo > 0:
+		slots.append(["ammo", "%d" % it.ammo, "AMMO", false])
 	if it.shells > 0:
 		slots.append(["shells", "%d" % it.shells, "SHELLS", false])
-	slots.append(["scrap", "%d" % it.scrap, "SCRAP", false])
+	if it.scrap > 0:
+		slots.append(["scrap", "%d" % it.scrap, "SCRAP", false])
 	if it.meds > 0:
 		slots.append(["meds", "%d" % it.meds, "MEDS", false])
 	const SW := 36.0  # slot width
@@ -4146,7 +4248,7 @@ func _draw_peek(vp: Vector2) -> void:
 	c.draw_rect(Rect2(r.position + Vector2(1, 1), Vector2(W - 2, 2)), C_AMBER)
 	# header: crate icon, title, loud tag
 	_icon("crate", r.position + Vector2(10, 8))
-	_t(r.position + Vector2(22, 16), "SUPPLY CACHE", 7, C_AMBER)
+	_t(r.position + Vector2(22, 16), "DROPPED THINGS" if drops.has(spot) else "SUPPLY CACHE", 7, C_AMBER)
 	# noise tag: shows how loud the last rummage was, only while it still rings out
 	if hero.search_t > 0.0 and spot.has("last_lvl") and time - spot.last_t < 0.5:
 		var lt: Array = LOOT_TAG[spot.last_lvl]
@@ -4314,7 +4416,7 @@ func _draw_hud() -> void:
 		c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, fade))
 	if inv_open:
 		_draw_inventory(vp)
-	if panel != "" and not paused and not game_over:
+	if panel != "" and not paused and not game_over and not inv_open:
 		_draw_panel(vp)
 	if quest_fail and not paused and not game_over:
 		_draw_quest_fail(vp)
@@ -4443,7 +4545,7 @@ func _draw_game_over(vp: Vector2) -> void:
 
 const HELP := [
 	["MOVE & FIGHT", [[["L-Click"], "Walk there (hold to steer)"], [["Click Rook"], "Select, face nearest zombie"], [["W", "A", "S", "D"], "Move"], [["Shift"], "Run"], [["C"], "Crouch: harder to spot"], [["Z"], "Crawl: hardest to spot"], [["R-Click"], "Attack, equipped weapon"], [["F"], "Quick bat swing"], [["R"], "Reload"]]],
-	["SURVIVE", [[["Tab", "I"], "Inventory, switch weapon"], [["1", "2", "3"], "Pistol / shotgun / bat"], [["E"], "Search supplies (hold)"], [["E"], "Get on / off a bike"], [["E"], "Workbench: gear, base repairs"], [["H"], "Use meds"], [["B"], "Build; again to rotate"], [["Q"], "Flashlight (zombies see it)"]]],
+	["SURVIVE", [[["Tab", "I"], "Inventory (R drops a slot)"], [["1", "2", "3"], "Pistol / shotgun / bat"], [["E"], "Search supplies (hold)"], [["E"], "Get on / off a bike"], [["E"], "Workbench: gear, base repairs"], [["H"], "Use meds"], [["B"], "Build; again to rotate"], [["Q"], "Flashlight (zombies see it)"]]],
 	["CAMERA", [[["Mid-drag"], "Pan the map"], [["Swipe"], "Pan (trackpad)"], [["Edge"], "Cursor at edge scrolls"], [["Scroll"], "Zoom"], [["Space"], "Back to Rook"]]],
 	["GAME", [[["Esc", "P"], "Pause, save, restart"], [["N"], "Skip to night"], [["M"], "Show / hide minimap"], [["F11"], "Fullscreen"], [["F1"], "Show / hide this"]]],
 ]
@@ -4479,12 +4581,22 @@ func _inv_use(id: String) -> void:
 			_equip("shotgun")
 		"scrap":
 			inv_open = false
+			panel = ""
 			place_mode = true
 		"":
 			pass
 		_:
 			if _equip(id):
 				inv_open = false
+
+
+# drops everything in one bag slot
+func _drop_slot(n: int) -> void:
+	var st := _bag_stacks()
+	if n < 0 or n >= st.size():
+		sfx("dry", hero.wpos, -8.0)
+		return
+	_drop(st[n][0], st[n][1])
 
 
 func bag_slots() -> int:
@@ -4618,7 +4730,10 @@ func _draw_inventory(vp: Vector2) -> void:
 	fx += _key(Vector2(fx, fy), "1") + 2
 	fx += _key(Vector2(fx, fy), "2") + 2
 	fx += _key(Vector2(fx, fy), "3") + 4
-	_t(Vector2(fx, fy + 8), "or click / D-pad + A", 7, C_MUTE)
+	_t(Vector2(fx, fy + 8), "or click / A", 7, C_MUTE)
+	fx += _tw("or click / A", 7) + 12
+	fx += _key(Vector2(fx, fy), "X" if pad_active else "R") + 4
+	_t(Vector2(fx, fy + 8), "drop" if pad_active else "/ right click: drop", 7, C_MUTE)
 	_t(Vector2(o.x, fy + 8), "Tab / B close", 7, C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, W - 14)
 
 
@@ -4736,7 +4851,7 @@ func _weapon_icon(id: String, p: Vector2, sc := 2.0) -> void:
 
 const HELP_PAD := [
 	["MOVE & FIGHT", [[["L-Stick"], "Move"], [["LT"], "Run"], [["L3"], "Tap crouch, hold crawl"], [["P1"], "Paddle: set to L3 in 8BitDo app"], [["P2"], "Paddle: set to B (bat swing)"], [["R-Stick"], "Aim; edge scrolls map"], [["RT"], "Attack, equipped weapon"], [["B"], "Quick bat swing"], [["X"], "Reload"]]],
-	["SURVIVE", [[["Y"], "Next weapon"], [["Home", "LB"], "Inventory (D-pad + A to pick)"], [["A"], "Search supplies (hold)"], [["A"], "Get on / off a bike"], [["A"], "Workbench: gear, base repairs"], [["D-Up"], "Flashlight (zombies see it)"], [["D-Down"], "Use meds"], [["RB", "RT"], "Build: R-stick aims, RT builds there"], [["D-Left"], "Rotate what you build"]]],
+	["SURVIVE", [[["Y"], "Next weapon"], [["Home", "LB"], "Inventory (A picks, X drops)"], [["A"], "Search supplies (hold)"], [["A"], "Get on / off a bike"], [["A"], "Workbench: gear, base repairs"], [["D-Up"], "Flashlight (zombies see it)"], [["D-Down"], "Use meds"], [["RB", "RT"], "Build: R-stick aims, RT builds there"], [["D-Left"], "Rotate what you build"]]],
 	["CAMERA", [[["R3"], "Crosshair back to Rook"], [["R-Stick"], "Pull back: camera home"], [["Mouse"], "Pan, zoom, edge scroll"]]],
 	["GAME", [[["+"], "Pause, save, restart"], [["B"], "Back: close menu, resume"], [["Share"], "Show / hide minimap"], [["−"], "Show / hide this"]]],
 ]

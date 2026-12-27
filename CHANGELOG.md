@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Drop things from the bag to make room: R, right click, or X.
+- They wait in a sack on the ground until you pick them up.
+- Open the bag while a cache is open, to make room for its loot.
+
 ## [v1-1798353797] - 2026-12-27
 
 ### Added
