@@ -28,7 +28,7 @@ func _init() -> void:
 	# what tools/build.sh writes into a build: its number, then the version players see in Settings
 	check(U.number("1798353797\n1.6.0.1\n") == 1798353797, "number_from_stamp", str(U.number("1798353797\n1.6.0.1\n")))
 	check(U.number("") == 0, "no_stamp_no_number")
-	check(U.label("1798353797\n1.6.0.1\n") == "Version 1.6.0.1", "version_shown", U.label("1798353797\n1.6.0.1\n"))
+	check(U.label("1798353797\n1.6.0.1 Beta\n") == "Version 1.6.0.1 Beta", "version_shown", U.label("1798353797\n1.6.0.1 Beta\n"))
 	check(U.label("") == "Version: dev", "project_run_says_dev", U.label(""))
 
 	# what the updater needs from the reply; anything odd gives nothing, and the download page is used instead
