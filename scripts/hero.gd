@@ -23,7 +23,7 @@ var melee_hit := false
 var aim := Vector2(1, 1).normalized()
 var search_t := 0.0
 var hurt_t := 0.0
-var armor := 0.0  # what the vest can still take (main.VEST_ARMOR when whole)
+var armor := 0.0  # what his armor can still take (main.armor_max() when whole)
 var heal_cd := 0.0  # wait before the next automatic med
 var flash: PointLight2D
 var light_on := false  # starts off: the beam gives Rook away, so switching it on is the player's call
@@ -58,6 +58,7 @@ func init() -> void:
 func tick(delta: float) -> void:
 	if dead:
 		return
+	wear(main.hero_look())
 	hurt_t -= delta
 	fire_cd -= delta
 	heal_cd -= delta
@@ -103,6 +104,8 @@ func tick(delta: float) -> void:
 	if to_aim.length() > 2.0:
 		aim = to_aim.normalized()
 
+	if action == "reload" and ctl.melee:
+		action = ""  # a swing breaks off the reload; it starts over after
 	if action != "":
 		action_t += delta
 		if action == "reload":
@@ -125,11 +128,11 @@ func tick(delta: float) -> void:
 		melee_hit = false
 		main.sfx("swing", wpos, -6.0)
 		main.noise(wpos, 35.0)
+	elif ammo == 0 and reserve > 0 and weapon != "bat" and fire_cd <= 0.0 and stance < 2 and not running:
+		_start_reload()  # empty: reloads by itself, but not while he crawls or runs (it would slow him down)
 	elif aiming and fire_cd <= 0.0:
 		if ammo > 0:
 			_shoot()
-		elif reserve > 0:
-			_start_reload()
 		else:
 			fire_cd = 0.35
 			main.sfx("dry", wpos, -6.0)
@@ -380,12 +383,12 @@ func hurt(d: float) -> void:
 	if dead:
 		return
 	d *= main.df("dmg")
-	if armor > 0.0:  # the vest takes half of each hit until it's torn up
-		var a := minf(armor, d * 0.5)
+	if armor > 0.0:  # armor takes the whole hit until it's torn up
+		var a := minf(armor, d)
 		armor -= a
 		d -= a
 		if armor <= 0.0:
-			main.show_msg("Your vest is torn up. Patch it at the base generator.")
+			main.show_msg("Your %s is torn up. Patch it at the base generator." % ("riot armor" if main.riot else "vest"))
 	hp -= d
 	hurt_t = 0.3
 	if riding != null:

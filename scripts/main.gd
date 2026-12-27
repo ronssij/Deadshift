@@ -21,15 +21,18 @@ const DIFF_TEXT := {"easy": "Fewer, weaker dead. More supplies.", "normal": "The
 const CORE_APPROACH := Vector2(236, 486) + BASE_OFS
 const DAY_LEN := 960.0  # 16 min
 const NIGHT_LEN := 240.0  # 4 min
+const SKIP_LEN := 300.0  # how long before night the player can jump to nightfall
+const SKIP_HOLD := 0.8  # seconds the key is held for it
+var skip_t := 0.0  # how long it has been held
 # what build mode can place. Spike strips have no health: they wear out by hits
 const BUILDS := {
 	"wood": {"name": "Barricade", "cost": 10, "hp": 150.0},
 	"steel": {"name": "Steel barricade", "cost": 25, "hp": 400.0},
 	"spikes": {"name": "Spike strip", "cost": 20},
 }
-const UPGRADE_NAMES := {"steel": "steel barricade", "spikes": "spike strip", "flood": "floodlight"}
+const UPGRADE_NAMES := {"vest2": "plated vest", "steel": "steel barricade", "spikes": "spike strip", "flood": "floodlight"}
 # quest points that open an upgrade for good; points are never spent
-const UNLOCK := {"steel": 50, "spikes": 100, "flood": 200}
+const UNLOCK := {"vest2": 25, "steel": 50, "spikes": 100, "flood": 200}
 
 var ZT := {
 	"walker": {"speed": 19.0, "hp": 55.0, "dmg": 10.0, "bullet": 1.0, "w": 50},
@@ -1690,7 +1693,7 @@ func save_game() -> void:
 	var h = hero
 	var d := {
 		"name": player_name, "day": day, "night": is_night, "phase_t": phase_t, "core_hp": core_hp,
-		"scrap": scrap, "meds": meds, "kills": kills, "searches": searches_done, "spawn": [spawn_left, spawn_total, spawn_cd], "vest": vest, "backpack": backpack, "floodlight": floodlight,
+		"scrap": scrap, "meds": meds, "kills": kills, "searches": searches_done, "spawn": [spawn_left, spawn_total, spawn_cd], "vest": vest, "vest_lv": vest_lv, "riot": riot, "backpack": backpack, "floodlight": floodlight,
 		"hero": {"pos": [h.wpos.x, h.wpos.y] if interior == null else [door_l.pos.x, door_l.pos.y + 6.0], "hp": h.hp, "armor": h.armor, "ammo": h.ammo, "reserve": h.reserve, "mag": h.mag, "stash": h.stash,
 			"gun": h.gun, "shotgun": h.has_shotgun, "weapon": h.weapon, "light": h.light_on, "stance": h.stance, "facing": h.facing,
 			"bike": bikes.find(h.riding)},
@@ -1728,8 +1731,10 @@ func load_game(morning := false) -> void:
 	var h = hero
 	h.hp = s.hp
 	vest = d.get("vest", false)
+	vest_lv = int(d.get("vest_lv", 0))
+	riot = d.get("riot", false)
 	backpack = d.get("backpack", false)
-	h.armor = float(s.get("armor", 0.0))
+	h.armor = minf(float(s.get("armor", 0.0)), armor_max())
 	h.gun = s.gun
 	h.ammo = int(s.ammo)
 	h.reserve = int(s.reserve)
@@ -1749,7 +1754,7 @@ func load_game(morning := false) -> void:
 		loot[i].erase("items")
 		var it = d.loot[i][1]
 		if it != null:
-			loot[i]["items"] = {"ammo": int(it.ammo), "scrap": int(it.scrap), "meds": int(it.meds), "shells": int(it.shells), "shotgun": it.shotgun}
+			loot[i]["items"] = {"ammo": int(it.ammo), "scrap": int(it.scrap), "meds": int(it.meds), "shells": int(it.shells), "shotgun": it.shotgun, "riot": it.get("riot", false)}
 	for b in d.barricades:
 		_add_barricade(Vector2(b[0], b[1]), b[2], b[3], b.size() > 4 and b[4])
 	for b in d.get("spikes", []):
@@ -2407,7 +2412,14 @@ func _process(delta: float) -> void:
 			sfx("click", hero.wpos, -4.0)
 		else:
 			show_msg("It's daylight. The flashlight works once it gets dark.")
-	if Input.is_action_just_pressed("skip") and not is_night:
+	var can_skip: bool = not is_night and not place_mode and not hero.dead  # (D-pad left turns a barricade in build mode)
+	if can_skip and DAY_LEN - phase_t > SKIP_LEN:
+		if Input.is_action_just_pressed("skip"):
+			show_msg("You can jump to nightfall in the last 5 minutes of the day.")
+		can_skip = false
+	skip_t = skip_t + delta if can_skip and Input.is_action_pressed("skip") else 0.0
+	if skip_t >= SKIP_HOLD:
+		skip_t = 0.0
 		phase_t = DAY_LEN
 	if place_mode and Input.is_action_just_pressed("build_alt"):  # D-pad right: the next one that's open
 		var ids := BUILDS.keys().filter(unlocked)
@@ -3253,6 +3265,7 @@ func loot_items(l: Dictionary) -> Dictionary:
 			it.shotgun = true
 		elif hero.has_shotgun and randf() < (0.9 if am == 2 else 0.5):
 			it.shells = roundi(randi_range(2, 6) * lt)
+		it["riot"] = k == "police" and not riot and randf() < RIOT_CHANCE
 		l["items"] = it
 	return l.items
 
@@ -3280,6 +3293,8 @@ func _loot_fits(k: String) -> int:
 	var it: Dictionary = loot_open.items
 	if k == "shotgun":
 		return 1 if it.shotgun and not hero.has_shotgun else 0
+	if k == "riot":
+		return 1 if it.get("riot", false) and not riot else 0
 	return 0 if k == "shells" and not hero.has_shotgun else mini(it[k], _bag_room(k))
 
 
@@ -3291,7 +3306,7 @@ func _loot_pick(id: String) -> void:
 	var l := loot_open
 	var it: Dictionary = l.items
 	var txt := ""
-	for k in (["shotgun", "meds", "ammo", "scrap", "shells"] if id == "all" else [id]):
+	for k in (LOOT_IDS if id == "all" else [id]):
 		var n := _loot_fits(k)
 		if n == 0:
 			continue
@@ -3305,15 +3320,21 @@ func _loot_pick(id: String) -> void:
 				hero.stash["shotgun"] = [hero.SG_MAG, 6]
 				it.shotgun = false
 				show_msg("Found a shotgun! Press 2 or open Tab to equip it.")
-		if k != "shotgun":
+			"riot":  # worn right away, over or instead of the scrap vest
+				riot = true
+				vest = true
+				hero.armor = armor_max()
+				it.riot = false
+				show_msg("Found riot armor! It takes %d damage before your health drops." % int(RIOT_ARMOR))
+		if not k in LOOT_ONE:
 			it[k] -= n
-		txt += "%s+%s" % ["  " if txt != "" else "", "SHOTGUN" if k == "shotgun" else "%d %s" % [n, k]]
+		txt += "%s+%s" % ["  " if txt != "" else "", LOOT_ONE[k].to_upper() if k in LOOT_ONE else "%d %s" % [n, k]]
 	if txt == "":
 		sfx("dry", hero.wpos, -8.0)
 		return
 	sfx("pump" if txt.contains("SHOTGUN") else "click", l.pos, -4.0)
 	fx.append({"type": "text", "pos": l.pos, "text": txt, "t": 0.0, "life": 2.0})
-	if it.ammo + it.scrap + it.meds + it.shells > 0 or (it.shotgun and not hero.has_shotgun):
+	if it.ammo + it.scrap + it.meds + it.shells > 0 or _loot_fits("shotgun") + _loot_fits("riot") > 0:
 		if id == "all":
 			panel_note = "Bag full. %s opens it to make room." % ("LB" if pad_active else "Tab")
 		return
@@ -3332,10 +3353,17 @@ func _loot_pick(id: String) -> void:
 const VEST_COST := 40
 const VEST_ARMOR := 50.0
 const VEST_PATCH := 2.0  # armor one scrap restores
+const VEST_UP := [["vest1", "REINFORCED VEST", 60, 65.0], ["vest2", "PLATED VEST", 100, 80.0]]  # made in this order: id, label, scrap, armor
+const RIOT_ARMOR := 100.0
+const RIOT_CHANCE := 0.15  # how often a police supply spot holds it
+const LOOT_IDS := ["shotgun", "riot", "meds", "ammo", "scrap", "shells"]
+const LOOT_ONE := {"shotgun": "Shotgun", "riot": "Riot armor"}  # found once, takes no bag slot
 const PACK_COST := 60
 const PACK_SLOTS := 5
 const BENCH_DIST := 28.0
-var vest := false
+var vest := false  # wears armor: the scrap vest, or the riot armor
+var vest_lv := 0  # how many of VEST_UP the scrap vest has had
+var riot := false
 var backpack := false
 
 
@@ -3369,9 +3397,23 @@ func bench_near(p: Vector2) -> bool:
 	return p.distance_to(CORE) < BENCH_DIST
 
 
+func armor_max() -> float:
+	return RIOT_ARMOR if riot else (VEST_ARMOR if vest_lv == 0 else VEST_UP[vest_lv - 1][3])
+
+
+# whose sheets Rook wears; armor that's torn up is gone from sight
+func hero_look() -> String:
+	return "hero" if hero.armor <= 0.0 else ("hero_riot" if riot else "hero_vest")
+
+
+# can the vest get upgrade i now, leaving the scrap aside
+func _vest_up_open(i: int) -> bool:
+	return vest and not riot and vest_lv == i and unlocked(VEST_UP[i][0])
+
+
 # scrap the next patch takes: all the vest needs, or all there is
 func _patch_cost() -> int:
-	return mini(scrap, ceili((VEST_ARMOR - hero.armor) / VEST_PATCH))
+	return mini(scrap, ceili((armor_max() - hero.armor) / VEST_PATCH))
 
 
 func _bench_pick(id: String) -> void:
@@ -3389,8 +3431,15 @@ func _bench_pick(id: String) -> void:
 			elif vest and _patch_cost() > 0:
 				var n := _patch_cost()
 				scrap -= n
-				hero.armor = minf(VEST_ARMOR, hero.armor + n * VEST_PATCH)
-				done = "Vest patched: %d / %d." % [ceili(hero.armor), int(VEST_ARMOR)]
+				hero.armor = minf(armor_max(), hero.armor + n * VEST_PATCH)
+				done = "%s patched: %d / %d." % ["Riot armor" if riot else "Vest", ceili(hero.armor), int(armor_max())]
+		"vest1", "vest2":
+			var i := 0 if id == "vest1" else 1
+			if _vest_up_open(i) and scrap >= VEST_UP[i][2]:
+				scrap -= VEST_UP[i][2]
+				hero.armor += VEST_UP[i][3] - armor_max()  # the new plates are whole, the old damage stays
+				vest_lv += 1
+				done = "Your vest now has %d armor." % int(armor_max())
 		"pack":
 			if not backpack and scrap >= PACK_COST:
 				scrap -= PACK_COST
@@ -3443,13 +3492,13 @@ func panel_items() -> Array:
 	if panel == "loot":
 		var it: Dictionary = loot_open.items
 		var some := false
-		for k in ["shotgun", "meds", "ammo", "scrap", "shells"]:
-			var n: int = int(it[k])
-			if n == 0 or (k == "shotgun" and hero.has_shotgun):
+		for k in LOOT_IDS:
+			var n: int = _loot_fits(k) if k in LOOT_ONE else int(it[k])
+			if n == 0:
 				continue
 			var fit := _loot_fits(k)
 			some = some or fit > 0
-			out.append({"id": k, "label": "Shotgun" if k == "shotgun" else "%s  x%d" % [BAG_NAMES[k][0], n], "note": "", "ok": fit > 0,
+			out.append({"id": k, "label": LOOT_ONE[k] if k in LOOT_ONE else "%s  x%d" % [BAG_NAMES[k][0], n], "note": "", "ok": fit > 0,
 				"sub": "take" if fit == n else ("needs a shotgun" if k == "shells" and not hero.has_shotgun else "bag full" if fit == 0 else "room for %d" % fit)})
 		out.push_front({"id": "all", "label": "TAKE ALL", "sub": "", "note": "", "ok": some})
 		out.append({"id": "close", "label": "LEAVE THE REST", "sub": "", "note": "", "ok": true})
@@ -3466,10 +3515,16 @@ func panel_items() -> Array:
 			"note": "Lights the gate at night: aim from farther." if open or floodlight else "Locked. You have %d quest points." % quests.points})
 		out.append({"id": "close", "label": "CLOSE", "sub": "", "note": "", "ok": true})
 		return out
-	var worn: bool = vest and hero.armor < VEST_ARMOR
-	out.append({"id": "vest", "label": "PATCH THE VEST" if vest else "SCRAP VEST", "ok": _patch_cost() > 0 if vest else scrap >= VEST_COST,
+	var worn: bool = vest and hero.armor < armor_max()
+	out.append({"id": "vest", "label": ("PATCH THE RIOT ARMOR" if riot else "PATCH THE VEST") if vest else "SCRAP VEST", "ok": _patch_cost() > 0 if vest else scrap >= VEST_COST,
 		"sub": ("%d scrap" % maxi(1, _patch_cost()) if worn else "good as new") if vest else "%d scrap" % VEST_COST,
-		"note": "Armor %d / %d. One scrap restores %d." % [ceili(hero.armor), int(VEST_ARMOR), int(VEST_PATCH)] if vest else "Takes half of each hit until its %d armor is gone." % int(VEST_ARMOR)})
+		"note": "Armor %d / %d. One scrap restores %d." % [ceili(hero.armor), int(armor_max()), int(VEST_PATCH)] if vest else "Takes every hit until its %d armor is gone." % int(VEST_ARMOR)})
+	if vest and not riot:
+		for i in VEST_UP.size():
+			var u: Array = VEST_UP[i]
+			var open := unlocked(u[0])
+			out.append({"id": u[0], "label": u[1], "ok": _vest_up_open(i) and scrap >= u[2], "sub": "done" if vest_lv > i else ("%d scrap" % u[2] if open else "%d points" % UNLOCK[u[0]]),
+				"note": "Up to %d armor. " % int(u[3]) + ("You have %d quest points." % quests.points if not open else ("Needs the reinforced vest." if vest_lv < i else ""))})
 	out.append({"id": "pack", "label": "BIGGER BACKPACK", "ok": not backpack and scrap >= PACK_COST, "sub": "done" if backpack else "%d scrap" % PACK_COST,
 		"note": "%d bag slots." % bag_slots() if backpack else "%d more bag slots." % PACK_SLOTS})
 	out.append({"id": "close", "label": "CLOSE", "sub": "", "note": "", "ok": true})
@@ -3547,7 +3602,7 @@ func _draw_panel(vp: Vector2) -> void:
 		var sel := i == panel_sel
 		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if sel else Color(0.11, 0.12, 0.13), C_AMBER if sel else C_EDGE, 3), r)
 		var tx := r.position.x + 10
-		if panel == "loot" and it.id in ["shotgun", "meds", "ammo", "scrap", "shells"]:
+		if panel == "loot" and it.id in LOOT_IDS:
 			_icon(it.id, Vector2(tx, r.position.y + 7))
 			tx += 14
 		_t(Vector2(tx, r.position.y + 15), it.label, 8, C_MUTE if not it.ok else (C_AMBER if sel else C_TEXT))
@@ -4189,6 +4244,10 @@ func _icon(kind: String, p: Vector2) -> void:
 			c.draw_rect(Rect2(p + Vector2(0, 3), Vector2(3, 3)), Color(0.5, 0.32, 0.18))
 			c.draw_rect(Rect2(p + Vector2(2, 3), Vector2(6, 1.5)), Color(0.7, 0.72, 0.75))
 			c.draw_rect(Rect2(p + Vector2(3, 4.5), Vector2(3, 1)), Color(0.45, 0.47, 0.5))
+		"riot":  # a chest guard with shoulder pads
+			c.draw_rect(Rect2(p + Vector2(0, 0), Vector2(8, 3)), Color(0.36, 0.46, 0.56))
+			c.draw_rect(Rect2(p + Vector2(1.5, 1), Vector2(5, 7)), Color(0.24, 0.32, 0.41))
+			c.draw_rect(Rect2(p + Vector2(2.5, 2.5), Vector2(3, 1.5)), Color(0.85, 0.83, 0.72))
 		"crate":
 			c.draw_rect(Rect2(p, Vector2(8, 8)), Color(0.55, 0.38, 0.2))
 			c.draw_rect(Rect2(p, Vector2(8, 8)), Color(0.3, 0.2, 0.1), false, 1.0)
@@ -4227,6 +4286,8 @@ func _draw_peek(vp: Vector2) -> void:
 	var slots := []
 	if it.shotgun:
 		slots.append(["shotgun", "", "SHOTGUN", true])
+	if it.get("riot", false) and not riot:
+		slots.append(["riot", "", "ARMOR", true])
 	if it.ammo > 0:
 		slots.append(["ammo", "%d" % it.ammo, "AMMO", false])
 	if it.shells > 0:
@@ -4339,13 +4400,16 @@ func _draw_hud() -> void:
 	c.draw_style_box(_sb(C_PANEL, C_EDGE), L)
 	var x := L.position.x + 8
 	var y := L.position.y
-	_t(Vector2(x, y + 15), "HP", 7, C_MUTE)
+	var ay := 5 if vest else 9  # with armor: the health on top, the armor under it
+	if vest:
+		_t(Vector2(x, y + 20), "ARMOR", 6, C_MUTE)
+		_hbar(Rect2(x + 32, y + 14, 112, 6), hero.armor / armor_max(), C_ARMOR)
+		_t(Vector2(x + 148, y + 21), "%d" % ceili(hero.armor), 8, C_TEXT if hero.armor > 0.0 else C_RED, HORIZONTAL_ALIGNMENT_RIGHT, 20)
+	_t(Vector2(x, y + ay + 6), "HP", 7, C_MUTE)
 	var hk: float = hero.hp / hero.max_hp
 	var hc := C_RED if hk > 0.3 or fmod(time, 0.6) < 0.3 else C_RED.lightened(0.4)
-	_hbar(Rect2(x + 26, y + 9, 118, 7), hk, hc)
-	if vest:  # the vest's armor, a thin bar under the health
-		_hbar(Rect2(x + 26, y + 18, 118, 3), hero.armor / VEST_ARMOR, C_ARMOR)
-	_t(Vector2(x + 148, y + 16), "%d" % hero.hp, 8, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, 20)
+	_hbar(Rect2(x + 32, y + ay, 112, 6) if vest else Rect2(x + 26, y + ay, 118, 7), hk, hc)
+	_t(Vector2(x + 148, y + ay + 7), "%d" % hero.hp, 8, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, 20)
 
 	_t(Vector2(x, y + 33), {"pistol": "PISTOL", "shotgun": "SHOTGUN", "bat": "BAT"}[hero.weapon], 6, C_AMBER)
 	if hero.weapon == "bat":
@@ -4382,6 +4446,12 @@ func _draw_hud() -> void:
 	_t(Vector2(x, y + 34), ("Dawn in %d:%02d" if is_night else "Night in %d:%02d") % [int(left) / 60, int(left) % 60], 7, C_MUTE)
 	if not is_night and left < 20.0:
 		_t(Vector2(x, y + 34), "GET TO THE BASE", 7, C_RED, HORIZONTAL_ALIGNMENT_RIGHT, 148)
+	elif not is_night and left <= SKIP_LEN and not place_mode:
+		var s := "Hold %s: nightfall" % ("D-Left" if pad_active else "N")
+		var sw := _tw(s, 7)
+		_t(Vector2(x, y + 34), s, 7, C_AMBER, HORIZONTAL_ALIGNMENT_RIGHT, 148)
+		if skip_t > 0.0:
+			c.draw_rect(Rect2(x + 148 - sw, y + 37, sw * skip_t / SKIP_HOLD, 2), C_AMBER)
 	_t(Vector2(x, y + 54), "BASE", 7, C_MUTE)
 	var bk := core_hp / CORE_MAX
 	_hbar(Rect2(x + 28, y + 47, 92, 7), bk, C_AMBER if bk > 0.4 else C_RED)
@@ -4547,7 +4617,7 @@ const HELP := [
 	["MOVE & FIGHT", [[["L-Click"], "Walk there (hold to steer)"], [["Click Rook"], "Select, face nearest zombie"], [["W", "A", "S", "D"], "Move"], [["Shift"], "Run"], [["C"], "Crouch: harder to spot"], [["Z"], "Crawl: hardest to spot"], [["R-Click"], "Attack, equipped weapon"], [["F"], "Quick bat swing"], [["R"], "Reload"]]],
 	["SURVIVE", [[["Tab", "I"], "Inventory (R drops a slot)"], [["1", "2", "3"], "Pistol / shotgun / bat"], [["E"], "Search supplies (hold)"], [["E"], "Get on / off a bike"], [["E"], "Workbench: gear, base repairs"], [["H"], "Use meds"], [["B"], "Build; again to rotate"], [["Q"], "Flashlight (zombies see it)"]]],
 	["CAMERA", [[["Mid-drag"], "Pan the map"], [["Swipe"], "Pan (trackpad)"], [["Edge"], "Cursor at edge scrolls"], [["Scroll"], "Zoom"], [["Space"], "Back to Rook"]]],
-	["GAME", [[["Esc", "P"], "Pause, save, restart"], [["N"], "Skip to night"], [["M"], "Show / hide minimap"], [["F11"], "Fullscreen"], [["F1"], "Show / hide this"]]],
+	["GAME", [[["Esc", "P"], "Pause, save, restart"], [["N"], "Jump to nightfall (hold)"], [["M"], "Show / hide minimap"], [["F11"], "Fullscreen"], [["F1"], "Show / hide this"]]],
 ]
 
 
@@ -4650,7 +4720,7 @@ func _draw_inventory(vp: Vector2) -> void:
 	var cw := Vector2(cm.cell[0], cm.cell[1])
 	var f := int(time * 6.0) % int(cm.chars.hero.idle)
 	# just Rook, cut out of the idle cell around his feet anchor and blown up
-	var it: Texture2D = tex("res://assets/chars/hero_idle.png")
+	var it: Texture2D = tex("res://assets/chars/%s_idle.png" % hero_look())
 	if portrait_box.size == Vector2.ZERO:  # Rook's own pixels in the first idle frame, so he sits in the middle
 		portrait_box = Rect2(it.get_image().get_region(Rect2i(Vector2i.ZERO, Vector2i(cw))).get_used_rect()).grow(1)
 	var src := Rect2(portrait_box.position + Vector2(f * cw.x, 0), portrait_box.size)
@@ -4692,7 +4762,7 @@ func _draw_inventory(vp: Vector2) -> void:
 	_icon("meds", Vector2(gx, sy))
 	_t(Vector2(gx + 12, sy + 8), "%d / %d HP" % [int(hero.hp), int(hero.max_hp)], 7, C_TEXT)
 	if vest:
-		_t(Vector2(pr.position.x, sy + 8), "Vest %d / %d" % [ceili(hero.armor), int(VEST_ARMOR)], 7, C_ARMOR if hero.armor > 0.0 else C_RED)
+		_t(Vector2(pr.position.x, sy + 8), "%s %d / %d" % ["Riot" if riot else "Vest", ceili(hero.armor), int(armor_max())], 7, C_ARMOR if hero.armor > 0.0 else C_RED)
 	_icon("kills", Vector2(gx + 90, sy))
 	_t(Vector2(gx + 102, sy + 8), "%d kills" % kills, 7, C_TEXT)
 	# the bag
@@ -4851,7 +4921,7 @@ func _weapon_icon(id: String, p: Vector2, sc := 2.0) -> void:
 
 const HELP_PAD := [
 	["MOVE & FIGHT", [[["L-Stick"], "Move"], [["LT"], "Run"], [["L3"], "Tap crouch, hold crawl"], [["P1"], "Paddle: set to L3 in 8BitDo app"], [["P2"], "Paddle: set to B (bat swing)"], [["R-Stick"], "Aim; edge scrolls map"], [["RT"], "Attack, equipped weapon"], [["B"], "Quick bat swing"], [["X"], "Reload"]]],
-	["SURVIVE", [[["Y"], "Next weapon"], [["Home", "LB"], "Inventory (A picks, X drops)"], [["A"], "Search supplies (hold)"], [["A"], "Get on / off a bike"], [["A"], "Workbench: gear, base repairs"], [["D-Up"], "Flashlight (zombies see it)"], [["D-Down"], "Use meds"], [["RB", "RT"], "Build: R-stick aims, RT builds there"], [["D-Left"], "Rotate what you build"]]],
+	["SURVIVE", [[["Y"], "Next weapon"], [["Home", "LB"], "Inventory (A picks, X drops)"], [["A"], "Search supplies (hold)"], [["A"], "Get on / off a bike"], [["A"], "Workbench: gear, base repairs"], [["D-Up"], "Flashlight (zombies see it)"], [["D-Down"], "Use meds"], [["RB", "RT"], "Build: R-stick aims, RT builds there"], [["D-Left"], "Rotate; hold: jump to nightfall"]]],
 	["CAMERA", [[["R3"], "Crosshair back to Rook"], [["R-Stick"], "Pull back: camera home"], [["Mouse"], "Pan, zoom, edge scroll"]]],
 	["GAME", [[["+"], "Pause, save, restart"], [["B"], "Back: close menu, resume"], [["Share"], "Show / hide minimap"], [["−"], "Show / hide this"]]],
 ]
@@ -5014,7 +5084,7 @@ func _setup_input() -> void:
 		"interact": JOY_BUTTON_A, "melee": JOY_BUTTON_B, "reload": JOY_BUTTON_X, "next_weapon": JOY_BUTTON_Y,
 		"inventory": JOY_BUTTON_LEFT_SHOULDER, "inventory_home": JOY_BUTTON_GUIDE, "build": JOY_BUTTON_RIGHT_SHOULDER, "build_alt": JOY_BUTTON_DPAD_RIGHT,
 		"back": JOY_BUTTON_B, "stance_pad": JOY_BUTTON_LEFT_STICK,
-		"flashlight": JOY_BUTTON_DPAD_UP, "heal": JOY_BUTTON_DPAD_DOWN, "rotate": JOY_BUTTON_DPAD_LEFT,
+		"flashlight": JOY_BUTTON_DPAD_UP, "heal": JOY_BUTTON_DPAD_DOWN, "rotate": JOY_BUTTON_DPAD_LEFT, "skip": JOY_BUTTON_DPAD_LEFT,
 		"pause": JOY_BUTTON_START, "help": JOY_BUTTON_BACK, "restart": JOY_BUTTON_START, "minimap": JOY_BUTTON_MISC1,
 	}
 	for a in pad_buttons:

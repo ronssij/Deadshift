@@ -136,12 +136,12 @@ func _init() -> void:
 	check(m.scrap == 5, "full_vest_costs_nothing")
 	h.hp = 100.0
 	h.hurt(10.0)
-	check(h.hp == 95.0 and h.armor == 45.0, "vest_takes_half", [h.hp, h.armor])
+	check(h.hp == 100.0 and h.armor == 40.0, "armor_goes_before_health", [h.hp, h.armor])
 	h.armor = 2.0
 	h.hurt(10.0)
-	check(h.hp == 87.0 and h.armor == 0.0, "worn_vest_takes_what_it_can", [h.hp, h.armor])
+	check(h.hp == 92.0 and h.armor == 0.0, "worn_vest_takes_what_it_can", [h.hp, h.armor])
 	h.hurt(10.0)
-	check(h.hp == 77.0, "torn_vest_does_nothing")
+	check(h.hp == 82.0, "torn_vest_does_nothing")
 	m.scrap = 10
 	m._bench_pick("vest")
 	check(h.armor == 20.0 and m.scrap == 0, "part_repair", [h.armor, m.scrap])
@@ -220,7 +220,7 @@ func _init() -> void:
 	m.hud.ctl.queue_redraw()
 	await process_frame
 	await process_frame
-	check(m.panel_rows.size() == 3, "rows_can_be_clicked", m.panel_rows.size())
+	check(m.panel_rows.size() == m.panel_items().size() and m.panel_rows.size() == 5, "rows_can_be_clicked", m.panel_rows.size())
 	await press("back")
 	check(m.panel == "", "back_closes")
 	await press("interact")
@@ -228,7 +228,7 @@ func _init() -> void:
 	await press("pause")
 	check(m.panel == "" and not m.paused, "esc_closes_without_pausing")
 	m.panel = "bench"
-	m.panel_sel = 2
+	m.panel_sel = m.panel_items().size() - 1
 	Input.action_press("interact")
 	await press("nav_ok")
 	check(m.panel == "", "close_row_stays_closed", m.panel)

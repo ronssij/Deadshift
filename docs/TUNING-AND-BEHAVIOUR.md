@@ -31,7 +31,7 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 - Messages show at the top centre, between the stat panel and the clock, wrapped to fit; inside a building they sit under its name.
 - **Quest done.** Finishing a quest plays a 5-second celebration in the top centre, above Rook, without stopping play: "QUEST DONE!" springs in letter by letter with light rays and confetti, the points count up, a line praises the player by name (warmer for harder quests), then the next quest is named, or that every quest is done. A short, low guitar phrase plays with it (minor, ending warm: relief, not a party) (`main.gd` `_celebrate`, `CHEER_LEN`; `assets/sfx/quest.wav`).
 - **Quest failed.** The sad twin of quest done, for a task that fails while Rook is alive. The game stands still, the screen darkens and ash falls; "QUEST FAILED" fades in and its letters sag, then the quest's name, a line for the player by name that depends on what was lost, and a reminder that earned points stay. After 2 seconds the two choices come up (**Load last saved**, **Restart quest**); input before that is ignored, so a click meant for a fight can't pick one. The same guitar plays a falling phrase that never resolves (`main.gd` `_draw_quest_fail`, `FAIL_CHOICE`, `FAIL_WORDS`; `assets/sfx/quest_fail.wav`).
-- The day lasts 16 minutes. 20 seconds before dusk a message warns that night is coming. The player can skip straight to night (N).
+- The day lasts 16 minutes. 20 seconds before dusk a message warns that night is coming. In the last 5 minutes of the day the player can jump straight to nightfall by holding N (D-pad left on the controller) for 0.8 seconds; a hint under the clock shows it. The night itself can't be skipped (`main.gd` `SKIP_LEN`, `SKIP_HOLD`).
 - Zombies trickle in one at a time somewhere on the map, never near Rook and never inside the base, until a cap is reached. By day they are mostly walkers, with some crawlers.
 - With nothing to chase, a zombie wanders: it picks a nearby open spot, shambles there, and picks another.
 - The flashlight doesn't work in daylight. It comes on only in the last 20 seconds of dusk and at night.
@@ -61,7 +61,8 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 - **Pistol.** Accurate to a long range, fast to fire, 12 rounds a magazine. Each shot is loud enough to draw zombies from far around.
 - **Shotgun.** Found while searching. Fires a wide cone of pellets: devastating up close, weak far away. The loudest thing in the game.
 - **Bat.** Hits zombies in an arc in front of Rook. Barely makes a sound, never runs out. Also the quick-swing button with any weapon.
-- **Reloading** takes a moment and makes a small noise. Riot zombies take far less damage from bullets and pellets than from the bat.
+- **Reloading** takes a moment and makes a small noise. An empty gun reloads by itself when there are spare rounds, but not while Rook crawls or runs. Swinging the bat breaks a reload off; it starts over after the swing.
+- **Armor.** The scrap vest or the riot armor. It shows on Rook in every move and in the inventory until it's torn up, and as a blue bar under his health. Riot zombies take far less damage from bullets and pellets than from the bat.
 - Weapons are switched with 1 / 2 / 3, Y on the controller, or from the inventory. A quick bar at the bottom centre always shows the three weapons (1 / 2 / 3) and meds (H) with their counts. The inventory (Tab / LB) opens as a panel over the right half of the screen and pauses the game: Rook, his three weapons (click to equip), HP and kills, then the bag grid; pointing at anything says what it is. Every bag slot can be picked with a click or the D-pad + A: meds heal, pistol rounds ready the pistol, shells ready the shotgun, scrap closes the inventory and starts building. The minimap and quick bar hide while it is open; the quick bar also hides while the game is paused.
 - The bag has 15 slots. Pistol rounds stack 30 to a slot, shotgun shells 12, scrap 25, meds 3. The bigger backpack from the workbench adds 5. Taking loot takes only what fits; the rest stays in the cache (it stays marked) for a later trip. Only the first search of a cache counts for quests. A found shotgun takes no bag slot.
 - **Dropping.** With the bag open, R (X on the controller) or a right click drops everything in one slot. It lands in a sack at Rook's feet, or on the nearest free ground if E already does something there; drops within 16 units go into the same sack. A sack opens like a supply spot, day or night, never counts as a search for quests, and stays until it's emptied, also in a building and in saves. Weapons can't be dropped. The bag also opens over a cache (Tab / LB) to make room for what's in it.
@@ -90,7 +91,7 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 
 - In build mode (B, or RB with a controller) the player places one of three things, picked with 1 / 2 / 3, a click on the row above the quick bar, or D-pad right: a **barricade**, a **steel barricade** or a **spike strip**. Pressing B (RB) again rotates it, and so does T / D-left. Esc, or B on the controller, closes build mode. Rook walks to the spot and builds it there. While build mode is open, supply spots don't show their box and can't be searched.
 - Each costs scrap. It can't overlap buildings, barricades or strips, and a barricade can't go on Rook.
-- **Unlocks.** Quest points open the steel barricade, the spike strip and the floodlight for good. Points are never spent, and unlocks survive death; what was built goes with the run. The "Quest done" celebration names what a quest opened.
+- **Unlocks.** Quest points open the plated vest, the steel barricade, the spike strip and the floodlight for good. Points are never spent, and unlocks survive death; what was built goes with the run. The "Quest done" celebration names what a quest opened.
 - **Spike strips** lie flat. Every half second each zombie on one takes damage and wears it down by one hit; on it they walk at half speed. They don't avoid it, and it doesn't turn them on Rook. It doesn't hurt him. Nearly worn out, it looks bent and bloody; then it breaks.
 - Barricades block zombies and their paths. A zombie that walks into one stops and attacks it, hitting harder than it hits Rook. A destroyed barricade falls apart and frees the way.
 
@@ -167,7 +168,8 @@ These are first guesses and haven't been playtested yet.
 | Bike speed | 80 (about 36 km/h; Rook sprints at 62) | `hero.gd` `BIKE_SPEED` |
 | Meds heal | +40 health | `main.gd` `_use_meds` |
 | Auto heal | 50% by default; the player picks off or 10% to 90% in steps of 10 (Settings > General; A / Enter switches it off, or on at 50%); at that health or less uses one med, at most one a second; leaves meds alone while the current task is to carry them (healing by hand still works) | `hero.gd` `tick`, `main.gd` `auto_heal`, `meds_wanted` |
-| Scrap vest | 50 armor; takes half of each hit, after the difficulty's damage, until the armor is gone | `hero.gd` `hurt`, `main.gd` `VEST_ARMOR` |
+| Scrap vest | 50 armor; takes the whole hit, after the difficulty's damage, until the armor is gone; only then does health drop | `hero.gd` `hurt`, `main.gd` `VEST_ARMOR` |
+| Riot armor | 100 armor, works the same; worn instead of the vest from the moment it's found | `main.gd` `RIOT_ARMOR` |
 | Starting supplies | 30 scrap, 1 meds, pistol with 12 + 36 rounds | `main.gd`, `hero.gd` |
 | Turns to and highlights the nearest zombie within | 70 (keeps it to 85); one picked with the controller crosshair stays until 240 | `main.gd` `LOCK_RANGE`, `_update_lock` |
 | How far zombies notice him (share of normal), standing / crouched / crawling | 1.0 / 0.6 / 0.35 | `hero.gd` `stealth()` |
@@ -276,6 +278,7 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 | One search gives | 6 to 18 rounds, 5 to 15 scrap, meds 30% of the time | `main.gd` `loot_items` |
 | Shotgun | 20% a search, certain by the 7th search | `main.gd` `loot_items` |
 | Shells (once you have the shotgun) | 2 to 6, half the time (90% at police and gun places) | `main.gd` `loot_items` |
+| Riot armor (until you have it) | 15% a police supply spot, nowhere else; takes no bag slot | `main.gd` `RIOT_CHANCE` |
 | Police station, jail, gun shop | rounds × 2 | `main.gd` `loot_items` |
 | Pharmacy, fire station | meds 80% of the time | `main.gd` `loot_items` |
 | Gas station, garage, factory, hardware store | scrap × 2 | `main.gd` `loot_items` |
@@ -288,10 +291,13 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 | Generator health | 500; the run ends when it reaches 0 | `main.gd` `CORE_MAX`, `damage_core` |
 | Workbench | within 28 of the generator, E (A) opens it; the game stands still while it's open | `main.gd` `BENCH_DIST`, `_bench_pick` |
 | Scrap vest | 40 scrap; patching it gives 2 armor per scrap (25 scrap from empty), as far as the scrap goes | `main.gd` `VEST_COST`, `VEST_PATCH` |
+| Reinforced vest | 60 scrap, once per run, needs the scrap vest; 50 to 65 armor. The added armor is whole, old damage stays | `main.gd` `VEST_UP` |
+| Plated vest | 100 scrap, once per run, needs the reinforced vest and 25 quest points; 65 to 80 armor | `main.gd` `VEST_UP`, `UNLOCK` |
+| Riot armor | can't be made or upgraded; patched like the vest (50 scrap from empty) | `main.gd` `_patch_cost` |
 | Bigger backpack | 60 scrap, once per run; 5 more bag slots (15 to 20) | `main.gd` `PACK_COST`, `PACK_SLOTS` |
 | Repair the generator | 1 scrap per 5 health (100 scrap from nothing), by day only | `main.gd` `REPAIR_HP` |
 | Mend barricades | 1 scrap per 15 health, all damaged ones in the base or within 80 of it, by day only | `main.gd` `MEND_HP`, `_to_mend` |
-| Unlocks (quest points) | steel barricade 50, spike strip 100, floodlight 200; the same at every difficulty | `main.gd` `UNLOCK` |
+| Unlocks (quest points) | plated vest 25, steel barricade 50, spike strip 100, floodlight 200; the same at every difficulty | `main.gd` `UNLOCK` |
 | Barricade | 10 scrap, 150 health | `main.gd` `BUILDS` |
 | Steel barricade | 25 scrap, 400 health, same footprint; counts for build tasks | `main.gd` `BUILDS` |
 | Spike strip | 20 scrap, 40 × 16; 15 damage to each zombie on it every 0.5 s, half speed, breaks after 30 hits; its kills count for kill tasks but for no weapon; not a barricade for build tasks | `main.gd` `BUILDS`, `SPIKE_*` |
