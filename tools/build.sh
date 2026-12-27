@@ -20,7 +20,7 @@ mkdir -p "$DIR"
 git fetch -q --tags origin || echo "Offline: counting from the releases this copy knows."
 last=$(git tag -l "v$VERSION-*" | sort | tail -1)
 [ -z "$last" ] || grep -q "^## \[$last\]" CHANGELOG.md || { echo "CHANGELOG.md has no section for $last: move its lines out of [Unreleased] first." >&2; exit 1; }
-SHORT="$(./tools/version.sh $VERSION).$(git rev-list --count "${last:+$last..}HEAD")"
+SHORT="$(./tools/version.sh $VERSION).$(git rev-list --count "${last:+$last..}HEAD") Beta"  # Beta until the game is finished; the title screen has the tag too (_draw_beta in scripts/main.gd)
 echo "Deadshift $SHORT, build $STAMP"
 [ -z "$GITHUB_ENV" ] || echo "SHORT=$SHORT" >> "$GITHUB_ENV"  # for the release's title
 # the game compares the number with the latest GitHub release and shows the version (scripts/updates.gd); only builds carry these

@@ -1411,6 +1411,14 @@ func _logo_pos(vp: Vector2) -> Vector2:
 
 func _draw_logo(p: Vector2, a := 1.0) -> void:
 	hud.ctl.draw_texture(LOGO, p, Color(1, 1, 1, a))
+	_draw_beta(p, a)
+
+
+# the tag beside the logo's top right corner; when the game is finished, drop it and the word in tools/build.sh
+func _draw_beta(p: Vector2, a: float) -> void:
+	var r := Rect2(p + Vector2(LOGO.get_width() + 6, 2), Vector2(_tw("BETA", 7) + 8, 12))
+	hud.ctl.draw_rect(r, Color(C_AMBER, a))
+	_t(r.position + Vector2(4, 9), "BETA", 7, Color(0.08, 0.07, 0.05, a))
 
 
 # loading progress for the bar: quick bursts with short stalls, like a real load
@@ -1509,6 +1517,8 @@ func _draw_intro(vp: Vector2) -> void:
 		var rw := sz.x * 0.8 * rule
 		c.draw_rect(Rect2(Vector2(ctr.x - rw / 2.0, p.y + sz.y + 6).floor(), Vector2(rw, 1).floor()), Color(0.75, 0.2, 0.12, 0.8 * a))
 		c.draw_texture_rect(LOGO, Rect2(p, sz.floor()), false, Color(1, 1, 1, a))
+		if rise >= 1.0:
+			_draw_beta(p, a)
 	if t > 0.8 and (t < PRESS_AT or t >= LOGO_FROM):
 		_t(Vector2(0, vp.y - 8), "A / Enter skip" if pad_active else "Enter / click skip", 6, Color(C_MUTE, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, vp.x - 8)
 
