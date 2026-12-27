@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [v1-1798383889] - 2026-12-27
+
 ### Changed
 
 - Deadshift is now marked as a beta, on the title and in Settings.
@@ -101,7 +103,8 @@ First public build, for Mac and Windows.
 - An inventory with limited bag space, a bike to ride, and barricades to build.
 - Save slots, and keyboard, mouse and controller support.
 
-[Unreleased]: https://github.com/ronssij/Deadshift/compare/v1-1798372466...HEAD
+[Unreleased]: https://github.com/ronssij/Deadshift/compare/v1-1798383889...HEAD
+[v1-1798383889]: https://github.com/ronssij/Deadshift/releases/tag/v1-1798383889
 [v1-1798372466]: https://github.com/ronssij/Deadshift/releases/tag/v1-1798372466
 [v1-1798353797]: https://github.com/ronssij/Deadshift/releases/tag/v1-1798353797
 [v1-1798264771]: https://github.com/ronssij/Deadshift/releases/tag/v1-1798264771
