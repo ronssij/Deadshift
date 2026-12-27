@@ -18,9 +18,9 @@ for(let i=0;i<D.GOBJ.length;i++){const o=D.GOBJ[i];o.s=D.render(o.P,{rot:Math.PI
  await post(`props/p${i}.png`,o.s.cv);await post(`props/p${i}_sh.png`,o.s.sh);
  props.push({i,x:o.x,y:o.y,ax:o.s.ax,ay:o.s.ay,fp:[x0,y0,x1,y1],h:zt,lamp:!!(o.lamp||o.lampS),lo:o.lo||[0,14],loot:o.loot?[o.x+(x0+x1)/2,o.y+y1+6]:null,fire:!!o.fire,tl:!!o.tl,win:o.win||null,bike:o.bike?(o.by?2:1):0,lk:o.lk||null});}
 await post('props/props.json',JSON.stringify(props));
-// what the player builds: one sprite each way round, and where it stands on the ground
+// what the player builds or drops: one sprite each way round, and where it stands on the ground
 {const B={wood:D.jersey(),steel:D.steel(),spikes:D.spikes(0),bent:D.spikes(1)},bm={};
- for(const [id,P] of [...Object.entries(B).flatMap(([k,P])=>[[k+'_h',P],[k+'_v',D.swapXY(P)]]),['flood',D.floodRig()]]){const r=D.render(P,{rot:Math.PI/4,scale:WS,shadow:true});
+ for(const [id,P] of [...Object.entries(B).flatMap(([k,P])=>[[k+'_h',P],[k+'_v',D.swapXY(P)]]),['flood',D.floodRig()],['sack',D.sack()]]){const r=D.render(P,{rot:Math.PI/4,scale:WS,shadow:true});
   await post(`props/${id}.png`,r.cv);await post(`props/${id}_sh.png`,r.sh);bm[id]=[r.ax,r.ay];}
  await post('props/build.json',JSON.stringify(bm));}
 const SQ=Math.SQRT2,W=Math.ceil(WS*2*(D.MAP+300)/SQ/16)*16,H=Math.ceil(WS*((2*D.MAP+150)/(2*SQ)+190)/16)*16,OX=W/2,OY=Math.round(110*WS),c=mk(W,H),g=c.getContext('2d'),im=g.createImageData(W,H);
