@@ -143,7 +143,9 @@ func test_task_counts_by_level() -> void:
 	var why := ""
 	for qd in Q.QUESTS:
 		var q := start(qd.id)
-		if q.cur.tasks.size() != want[qd.level]:
+		# a random rescue is one draw that makes three tasks
+		var extra := 2 if q.cur.tasks.any(func(t): return t.type == "rescue") and not qd.tasks.any(func(t): return t.get("type", "") == "rescue") else 0
+		if q.cur.tasks.size() != want[qd.level] + extra:
 			ok = false
 			why += "%s has %d tasks; " % [qd.id, q.cur.tasks.size()]
 		var last_tpl: Dictionary = qd.tasks[-1]
@@ -349,6 +351,38 @@ func test_old_slot_gets_new_quests() -> void:
 	var q := Q.from_dict(d)
 	var q2 := Q.from_dict(d)
 	check(q.order.slice(0, 3) == d.order and q.order.size() == 21 and q.done == 3 and q.points == 85 and not q.all_done() and q.order == q2.order, "old_slot_gets_new_quests", str(q.order))
+
+
+func test_random_rescue() -> void:
+	var got := {}
+	var why := ""
+	for s in 400:
+		for id in ["still_inside", "medicine_run", "clean_sweep", "running_on_empty"]:
+			var q := Q.new()
+			var r := RandomNumberGenerator.new()
+			r.seed = s
+			q.deal(r)
+			q.order = [id]
+			q.start_next(world, r)
+			var types: Array = q.cur.tasks.map(func(t): return t.type)
+			var i := types.find("rescue")
+			if types.count("rescue") > 1 or (i >= 0 and types.slice(i - 1, i + 2) != ["enter", "rescue", "escort"]):
+				why = "%s %s" % [id, types]
+			if i >= 0:
+				got[id] = got.get(id, 0) + 1
+	check(why == "", "random_rescue_whole_and_once", why)
+	check(got.get("still_inside") == 400 and got.get("medicine_run", 0) > 40 and got.get("clean_sweep", 0) > 40 and not got.has("running_on_empty"), "random_rescue_medium_and_hard", str(got))
+	# a town with nothing to go into never asks for one
+	var w := {"places": {"": [Vector2(10, 10)]}, "base": Vector2.ZERO}
+	var none := true
+	for s in 200:
+		var q := Q.new()
+		var r := RandomNumberGenerator.new()
+		r.seed = s
+		q.order = ["medicine_run"]
+		q.start_next(w, r)
+		none = none and not q.cur.tasks.any(func(t): return t.type == "rescue")
+	check(none, "no_rescue_without_a_building")
 
 
 func test_rescue_flow() -> void:

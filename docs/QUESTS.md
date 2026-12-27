@@ -61,7 +61,7 @@ Always the first quest. A first look around town.
 5. `[pool]`
 6. Survive the night.
 
-Once home, the survivor stays at the base.
+Once home, the survivor takes a free bed and lives at the base, or moves on at dawn when there is none (see "People at the base" in [TUNING-AND-BEHAVIOUR.md](TUNING-AND-BEHAVIOUR.md)).
 
 ### 7. Dead letters: easy, 10 points, 5 tasks
 1. Go to a school (random).
@@ -202,6 +202,9 @@ A quest never draws a pool task of a type it already has, unless no other type i
 | Carry scrap or meds | easy, medium | 6–12 scrap, or 2 meds |
 | Build barricades | medium, hard | 2–4 |
 | Reach a random place without being chased | hard | 1 place |
+| Rescue a survivor | medium, hard | 1 person, once a quest at most |
+
+A rescue is one draw that makes three tasks: get inside the marked building (a hospital, school, police or fire station, grocery store, pharmacy or mall), find the survivor hiding in its farthest room, and bring them back to the base. So a quest with one is two tasks longer. It pays the same. It works like the rescue in "Still inside", and that quest never draws a second one.
 
 Random places come from houses, gas stations, police and fire stations, pharmacies, garages, hardware stores, schools, cemeteries, grocery, gun and liquor stores, malls, parks and the amusement park, whichever the town has.
 

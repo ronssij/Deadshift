@@ -56,6 +56,15 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 - **Healing.** Using meds restores some health, if he has any and isn't at full health.
 - **Getting hurt.** Each zombie hit costs health by the zombie's type. At zero, Rook dies and the run ends.
 
+### People at the base
+
+- Somebody Rook rescues and brings home takes a free bed and stays, with a name and a look of their own. Without a free bed they rest until dawn and move on. The base starts with one bed; two more are made at the workbench.
+- E next to somebody opens their job box. Jobs change by day only. **Guards** stand inside the gate and shoot at night. **Mechanics** repair at dawn, after quests have judged the night. **Scavengers** leave in the morning and return before dusk (or the moment Rook jumps to nightfall), leaving a sack by the beds; they may come back hurt, or never.
+- At night, zombies that come close to somebody go for them before the generator. Noticing Rook still comes first. By day the dead leave the people at the base alone.
+- At zero health they go down, and the dead lose interest. Rook holds E next to them to help, which uses one meds; the countdown waits while he helps. If nobody comes in time they die.
+- Death is for good: they are taken out of the last save too, and nothing else in it changes. The body lies where they fell until Rook holds E next to it to bury them; then a grave with their name goes up by the west wall. Nothing happens if he leaves them. A scavenger who never returns leaves no body, so their cross goes up by itself. Somebody who dies outdoors on the way home can be buried where they fell; inside a building there is no body to bury. When Rook dies the run ends for everybody.
+- A guard's kills count for "kill" tasks, but not for "kill with" a weapon.
+
 ### Weapons
 
 - **Pistol.** Accurate to a long range, fast to fire, 12 rounds a magazine. Each shot is loud enough to draw zombies from far around.
@@ -252,6 +261,21 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 | Day | one zombie every 2 s while fewer than 22 are alive; 80% walkers, 20% crawlers | `main.gd` `_process` |
 | Night horde size | 24 + 14 per day after the first | `main.gd` `_start_night` |
 | Night packs | 3 to 5 from one edge, all spawned in the first half of the night | `main.gd` `_process` |
+
+## People at the base
+
+| Parameter | Value | Code |
+|---|---|---|
+| Beds | 1, up to 3; 40 scrap each | `folk.gd` `beds`, `MAX_BEDS`, `BED_COST` |
+| Health | 60; a hit does the zombie type's damage times the difficulty (this also goes for somebody Rook is bringing home) | `survivor.gd` `init`, `hurt` |
+| Guard | 12 damage every 4 s within 110, never misses, less against riot armor like bullets; night only (720 damage a night at most) | `survivor.gd` `SHOT_*` |
+| Mechanic | at dawn 60 generator health and 100 barricade health in all | `folk.gd` `REPAIR`, `MEND` |
+| Scavenger | leaves 30 s into the day (by half the day at the latest), back 3 min before night; 10 to 20 scrap, 60% for 4 to 8 rounds, 25% for 1 meds | `folk.gd` `come_back`, `LEAVE_AT`, `BACK_BEFORE` |
+| Scavenger's risk, each trip | 5% never returns, 15% returns with 30 less health (never below 10) | `folk.gd` `LOST`, `HURT` |
+| Zombies go for people | within 60, at night | `folk.gd` `PREY` |
+| Down | 20 s to reach them, E held 2 s, 1 meds, back up with 30 health | `folk.gd` `DOWN_LEN`, `HELP_LEN`, `HEAL` |
+| Burying | E held 3 s within 16 of the body, day or night; letting go starts over | `folk.gd` `BURY_LEN`, `body_near` |
+| Rest | 30 health at dawn | `folk.gd` `HEAL` |
 
 ## Art scale and camera
 

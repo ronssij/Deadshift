@@ -75,7 +75,7 @@ func tick(delta: float) -> void:
 		if riding != null:
 			main.dismount()
 		elif main.loot_near(wpos) == null and main.try_use(wpos):
-			pass  # went through a door, or found a survivor
+			pass  # went through a door, found a survivor, or talks to or helps somebody at the base
 		elif main.loot_near(wpos) == null and main.bike_near(wpos) != null:
 			main.mount(main.bike_near(wpos))
 		elif main.loot_near(wpos) == null and main.bench_near(wpos):
