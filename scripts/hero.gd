@@ -335,7 +335,8 @@ func _aim_point(mv := Vector2.ZERO) -> Vector2:
 
 func _player_input() -> Dictionary:
 	var v := Input.get_vector("left", "right", "up", "down")
-	var mv: Vector2 = main.screen_dir_to_world(v)
+	# two keys at once follow the roads, which run at 2:1 on screen, not 45 degrees; a stick points where it's pushed
+	var mv: Vector2 = main.screen_dir_to_world(v if main.pad_active else Vector2(v.x, v.y * 0.5))
 	if not goto_path.is_empty() and v.length() < 0.35:
 		mv = Vector2.ZERO  # a worn stick resting off-centre mustn't cancel a walk (to a click, or to a build spot)
 	if mv != Vector2.ZERO:

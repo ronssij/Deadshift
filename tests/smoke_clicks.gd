@@ -122,6 +122,34 @@ func _init() -> void:
 				break
 		check(tried == 20 and off < 1.0, "straight_%s" % dir, "%d tried, %.1f off the line" % [tried, off])
 
+	# two arrow keys at once follow the roads (which run along the world's axes), walking, crouched, crawling and riding
+	var spot := Vector2(1009.27, 546.47)
+	for t in 20000:
+		var q := Vector2(randf_range(400, 1900), randf_range(400, 1400))
+		if m.push_out(q, 60.0) == q:
+			spot = q
+			break
+	for how in ["walk", "crouch", "crawl", "ride"]:
+		for ks in [[KEY_UP, KEY_RIGHT, Vector2.UP], [KEY_DOWN, KEY_LEFT, Vector2.DOWN], [KEY_DOWN, KEY_RIGHT, Vector2.RIGHT], [KEY_UP, KEY_LEFT, Vector2.LEFT], [KEY_W, KEY_D, Vector2.UP]]:
+			m.hero.goto_path.clear()
+			m.hero.wpos = spot
+			m.hero.stance = ["walk", "crouch", "crawl"].find(how) if how != "ride" else 0
+			m.hero.riding = m.bikes[0] if how == "ride" else null
+			for down in [true, false]:
+				for k in [ks[0], ks[1]]:
+					var e := InputEventKey.new()
+					e.physical_keycode = k
+					e.pressed = down
+					Input.parse_input_event(e)
+				Input.flush_buffered_events()
+				if down:
+					for i in 10:
+						m.hero.tick(0.05)
+			var went: Vector2 = m.hero.wpos - spot
+			check(went.length() > 4.0 and went.normalized().distance_to(ks[2]) < 0.01, "%s_%s_%s_follows_the_road" % [how, OS.get_keycode_string(ks[0]), OS.get_keycode_string(ks[1])], str(went))
+	m.hero.riding = null
+	m.hero.stance = 0
+
 	# across town he still gets there, round whatever is in the way
 	var lost := 0
 	for i in 25:
