@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- The game now tells you about new updates while you play.
+
 ### Changed
 
 - Anything Rook does except walk or run now cancels building.

@@ -120,6 +120,58 @@ func _init() -> void:
 	check(not m.update_check, "switch_is_kept")
 	check(m.music_level == 3, "name_keeps_other_settings", str(m.music_level))
 
+	# while playing: asks again every half hour, until it has found one
+	var gap: int = m.UPDATE_EVERY
+	m.update_check = true
+	m.update_new = false
+	check(m._update_due(1000, -1), "asks_at_launch")
+	check(not m._update_due(1000 + gap - 1, 1000) and m._update_due(1000 + gap, 1000), "asks_again_later")
+	m.update_new = true
+	check(not m._update_due(1000 + gap, 1000), "found_one_stops_asking")
+	m.update_new = false
+	m.update_check = false
+	check(not m._update_due(1000 + gap, 1000), "switched_off_never_asks")
+	m.update_check = true
+	m.queue_free()
+	await process_frame
+
+	# the same, in a run: a message, a row in the pause menu, and from there the update screen with the run saved
+	Engine.set_meta("ds_slot", 3)
+	Engine.set_meta("ds_skip_home", true)
+	Engine.set_meta("ds_update_new", false)
+	change_scene_to_file("res://main.tscn")
+	for i in 10:
+		await process_frame
+	var g = current_scene
+	g.update_check = true
+	check(not g.home and not "update" in g._pause_items(), "playing_without_update", str(g._pause_items()))
+	g._update_reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), '{"tag_name": "v1-40"}'.to_utf8_buffer(), 50)
+	check(not "update" in g._pause_items() and not "update" in g.hud.msg.text.to_lower(), "same_or_older_says_nothing", g.hud.msg.text)
+	g._update_reply(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), '{"tag_name": "v1-99"}'.to_utf8_buffer(), 50)
+	check("update" in g.hud.msg.text.to_lower() and g.msg_t > 0.0, "message_while_playing", g.hud.msg.text)
+	check(g._pause_items()[-1] == "update" and g._pause_items()[2] == "diff", "pause_menu_offers_it", str(g._pause_items()))
+	g.update_check = false
+	check(not "update" in g._pause_items(), "switched_off_hides_it_in_pause")
+	g.update_check = true
+	DirAccess.remove_absolute("user://save3.json")
+	Engine.set_meta("ds_update_rel", {"tag": "v1-99", "url": "x", "size": 66 << 20, "sha": sha, "notes": ["A thing"]})
+	g.update_rel = Engine.get_meta("ds_update_rel")
+	g.paused = true
+	g.pause_sel = g._pause_items().find("update")
+	Input.action_press("nav_ok")
+	g._process(0.016)
+	Input.action_release("nav_ok")
+	for i in 10:
+		await process_frame
+	g = current_scene
+	check(FileAccess.file_exists("user://save3.json"), "run_is_saved_first")
+	check(g.home and g.updater != null and g._home_items() == ["upd_go", "upd_no"], "opens_the_update_screen", str(g._home_items()))
+	g._update_close()
+	check("slot3" in g._home_items() and g.slots[2] != null, "later_goes_to_the_main_menu")
+	for f3 in ["save3.json", "quests3.json"]:
+		if FileAccess.file_exists("user://" + f3):
+			DirAccess.remove_absolute("user://" + f3)
+
 	if had:
 		var f := FileAccess.open(PROFILE, FileAccess.WRITE)
 		f.store_buffer(was)

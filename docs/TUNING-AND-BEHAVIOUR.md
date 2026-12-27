@@ -343,10 +343,11 @@ Pressed against a building wall, Rook is in cover: no zombie can see him, and an
 | Sounds | 1 to 10, never off; default 8 | `main.gd` `sound_level` |
 | Music level under play | −15 dB (−6 dB on the home page) | `main.gd` `MUSIC_GAME_DB`, `MUSIC_HOME_DB` |
 | Profile (name, audio, minimap, update check, auto heal) | `user://profile.cfg` | `main.gd` `PROFILE_PATH` |
-| Update check | on by default; once per launch, gives up after 10 s | `main.gd` `_check_update`, `update_check` |
+| Update check | on by default; at launch and every 30 minutes until it finds one, gives up after 10 s | `main.gd` `_check_update`, `UPDATE_EVERY`, `update_check` |
 
 - **Version.** Settings shows it next to its title, for example `Version 1.6.0.4`, and the release's title has the same. It counts itself: version (`VERSION` in `tools/build.sh`), releases that added or changed something, releases since then with only fixes (both from `CHANGELOG.md`, by `tools/version.sh`), commits since the last release. Run from the project it says `Version: dev`.
 - When a built game opens, it asks GitHub for the latest release. If that release's number is higher than its own, the home page shows **NEW UPDATE AVAILABLE** above the logo; picking it offers the update.
+- **While playing** it keeps asking. When a newer build comes out, a message says so, a small "Update available" stays above the corner hints, and the pause menu gets a **NEW UPDATE AVAILABLE** row. Picking that row saves the run first, then opens the update screen on the main menu ("Later" stays there; the run is in its slot). Where the game can't update itself, it opens the download page and the run stays paused.
 - **On a Mac** the game updates itself (`scripts/updater.gd`): what's new and the size, then a progress bar with Cancel, then "Restart to finish". It downloads the release's `.dmg`, checks it against the fingerprint GitHub lists, unpacks the new app beside the old one and swaps them on restart. Until then the installed app isn't touched, and saves are never touched. It gives up after 30 s without a byte; on any trouble it says nothing was changed and offers the download page.
 - **On Windows**, or when the app's folder can't be written to (opened straight from Downloads or from the `.dmg`), picking the notice opens the download page in the browser and the player installs it by hand.
 - No internet or an odd reply shows nothing. The switch is in Settings > General. Runs from the project have no build number, so they never ask.
