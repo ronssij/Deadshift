@@ -47,7 +47,7 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 
 ### Rook
 
-- **Moving.** Click (or hold) to walk somewhere, or use WASD / the left stick. Clicking a supply spot walks to it. Walking is silent.
+- **Moving.** Click (or hold) to walk somewhere, or use WASD / the left stick. Clicking a supply spot walks to it. Where the way is clear he goes in a straight line, in any direction, on foot and on the bike; otherwise he takes the shortest way round buildings and barricades. Walking is silent.
 - **Running.** Running is fast and loud: every half second it makes a noise that draws nearby zombies. Running always stands Rook up; if he started running from a crouch or a crawl, he drops back to a crouch when he stops.
 - **Stances.** Standing, crouched and crawling. Each step down is slower and harder to spot. While crouched or crawling, nothing Rook does is heard except gunfire. Attacking or reloading from a crawl brings him up to a crouch. Crawling, he faces all 8 directions, like walking. Straight up and straight down have their own pose, elbows and knees spread, so he doesn't look like he's standing.
 - **Aiming.** Holding fire aims the equipped gun; Rook slows to a walk while aiming or busy. Rook starts selected, on keyboard and mouse as well as controller: while selected he turns to face the nearest zombie and aims at it, but only once it's close; farther ones aren't highlighted, and he faces the way he walks and aims with the mouse or crosshair. Clicking him (or R3) turns this off and on. With a controller, pushing the crosshair over a zombie locks onto it.

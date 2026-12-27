@@ -97,6 +97,55 @@ func _init() -> void:
 	var end := walk(Vector2(1009.27, 546.47), Vector2(940.45, 411.42))
 	check(end.distance_to(Vector2(940.45, 411.42)) < 8.0, "walks_round_from_a_wall", str(end))
 
+	# open ground: a click in any direction is a straight walk, not a diagonal leg and then a straight one
+	seed(5)
+	for dir in {"up_right": Vector2(1, -1), "down_right": Vector2(1, 1), "down_left": Vector2(-1, 1), "up_left": Vector2(-1, -1), "off_the_road": Vector2(2, -1.25), "up": Vector2(0, -1)}.values():
+		var tried := 0
+		var off := 0.0
+		for t in 4000:
+			var a := Vector2(randf_range(300, 2000), randf_range(300, 1500))
+			var to: Vector2 = a + m.to_world(dir.normalized() * 180.0)
+			var open := true
+			for i in 61:
+				var q := a.lerp(to, i / 60.0)
+				if m.push_out(q, 16.0) != q:
+					open = false
+					break
+			if not open:
+				continue
+			m.hero.wpos = a
+			m.hero.walk_to(to)
+			for q in m.hero.goto_path:
+				off = maxf(off, q.distance_to(Geometry2D.get_closest_point_to_segment(q, a, to)))
+			tried += 1
+			if tried == 20:
+				break
+		check(tried == 20 and off < 1.0, "straight_%s" % dir, "%d tried, %.1f off the line" % [tried, off])
+
+	# across town he still gets there, round whatever is in the way
+	var lost := 0
+	for i in 25:
+		var a: Vector2 = m.random_open_point(Vector2(1100, 900), 700.0)
+		var to: Vector2 = m.random_open_point(a, 300.0)
+		if m.astar.is_point_solid(m.cell_of(a)) or m.astar.is_point_solid(m.cell_of(to)) or m.find_path(a, to).is_empty() or m.find_path(a, to)[-1].distance_to(to) > 8.0:
+			continue
+		if walk(a, to).distance_to(to) > 8.0:
+			lost += 1
+	check(lost == 0, "arrives_across_town", "%d walks got stuck" % lost)
+
+	# a barricade across the straight line is walked round, not into
+	var mid := Vector2.INF
+	for t in 4000:
+		var q := Vector2(randf_range(300, 2000), randf_range(300, 1500))
+		if m.push_out(q, 70.0) == q:
+			mid = q
+			break
+	check(mid != Vector2.INF, "found_open_ground")
+	m._add_barricade(mid, false, 150.0)
+	var past := walk(mid + Vector2(3, -40), mid + Vector2(-5, 40))
+	check(past.distance_to(mid + Vector2(-5, 40)) < 8.0, "walks_round_a_barricade", str(past - mid))
+	m.damage_barricade(m.barricades[-1], 9999.0)
+
 	# indoors: the dark outside the walls doesn't send him out the front door, the doorstep does
 	for l in m.loot:
 		if l.get("door", false):

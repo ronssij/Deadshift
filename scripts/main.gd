@@ -1896,6 +1896,19 @@ func find_path(a: Vector2, b: Vector2) -> PackedVector2Array:
 	return out
 
 
+# True when one can walk straight from a to b without touching a blocked cell or a barricade's
+func straight_clear(a: Vector2, b: Vector2) -> bool:
+	var inside: bool = interior != null and interior.bounds.grow(80.0).has_point(a)
+	var g: AStarGrid2D = interior.astar if inside else astar
+	var n := maxi(1, ceili(a.distance_to(b) / 2.0))
+	for i in n + 1:
+		var q := a.lerp(b, float(i) / n)
+		var c: Vector2i = interior.cell(q) if inside else cell_of(q)
+		if g.is_point_solid(c) or g.get_point_weight_scale(c) > 1.0:
+			return false
+	return true
+
+
 # The cell a path starts from: the one q (in cells) is in, or when that's blocked because someone stands right
 # against a wall, the nearest open one.
 func open_cell(g: AStarGrid2D, q: Vector2) -> Vector2i:

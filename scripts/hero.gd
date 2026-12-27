@@ -286,6 +286,19 @@ func walk_to(p: Vector2) -> void:
 		goto_path = PackedVector2Array([p])  # no route from here (hugging a wall): walk straight
 	elif goto_path[-1].distance_to(p) < 8.0:
 		goto_path[-1] = p  # (farther off, p is somewhere he can't stand, like inside a building: stop beside it)
+	# the grid only knows 8 directions: cut its corners into straight lines wherever the way is clear
+	var out := PackedVector2Array()
+	var from := wpos
+	var direct: bool = main.straight_clear(from, goto_path[-1])
+	for i in goto_path.size() - 1:
+		if direct:
+			break
+		if not main.straight_clear(from, goto_path[i + 1]):
+			from = goto_path[i]
+			out.append(from)
+			direct = main.straight_clear(from, goto_path[-1])
+	out.append(goto_path[-1])
+	goto_path = out
 
 
 func _shotgun() -> void:
