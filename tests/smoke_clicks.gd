@@ -6,7 +6,7 @@ var m
 var fails := 0
 
 
-func check(ok: bool, name: String, info := "") -> void:
+func check(ok: bool, name: String, info = "") -> void:
 	print("PASS " + name if ok else "FAIL %s %s" % [name, info])
 	if not ok:
 		fails += 1
@@ -91,6 +91,54 @@ func _init() -> void:
 	Input.action_release("nav_ok")
 	check(not m.paused and m.quests.diff == "normal", "ok_resumes", m.quests.diff)
 	m.paused = false
+	m.hero.goto_path.clear()
+
+	# a click that picks something in a menu stays down a moment after the menu closes: it must not send Rook walking
+	for menu in ["resume", "difficulty", "bag", "slot"]:
+		m.hero.goto_path.clear()
+		m.hero.wpos = m.CORE + Vector2(-20, 12)
+		if menu == "bag":  # scrap opens build mode: the same click must not place anything
+			m.scrap = 30
+			m.inv_open = true
+		elif menu == "slot":
+			m.home = true
+			m.home_new = 3
+		else:
+			m.paused = true
+			m.pause_sel = 0
+		m.hud.ctl.queue_redraw()
+		for i in 4:
+			await process_frame
+		var at := Vector2.INF
+		if menu == "bag":
+			for c in m.inv_cards:
+				if c.id == "scrap":
+					at = c.rect.get_center()
+		else:
+			for r2 in (m.home_rows if menu == "slot" else m.pause_rows):
+				if r2[1] == {"resume": "resume", "difficulty": "diff", "slot": "diff_normal"}[menu]:
+					at = r2[0].position + Vector2(30, 10)
+		check(at != Vector2.INF, "%s_has_a_row" % menu)
+		var ev := InputEventMouseMotion.new()
+		ev.position = root.get_final_transform() * at
+		ev.global_position = ev.position
+		Input.parse_input_event(ev)
+		Input.flush_buffered_events()
+		Input.action_press("goto")
+		var walked := false
+		for i in 25:
+			await process_frame
+			m._process(0.05)
+			walked = walked or not m.hero.goto_path.is_empty() or m.goto_mark != Vector2.INF or m.build_order != null
+		check(not (m.home or m.paused or m.inv_open), "%s_closes" % menu, [m.home, m.paused, m.inv_open])
+		check(not walked, "%s_click_doesnt_walk" % menu)
+		Input.action_release("goto")
+		await process_frame
+		m.place_mode = false
+		m.build_order = null
+	m.hero.goto_path.clear()
+	await click(m.hud.ctl.size / 2.0 + Vector2(-60, 30))
+	check(not m.hero.goto_path.is_empty(), "the_next_click_walks")
 	m.hero.goto_path.clear()
 
 	# pressed against a wall: he still finds the way round

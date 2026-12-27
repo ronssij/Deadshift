@@ -272,6 +272,7 @@ const XH_HOME := 10.0  # crosshair this close to Rook counts as parked: auto loc
 var cam_drag := false
 
 
+var click_block := true  # the button went down in a menu (or before this scene loaded): no walking or building until it is let go
 var melee_block := false  # set when B closes a menu; cleared once B is let go
 
 
@@ -2310,6 +2311,7 @@ func _process(delta: float) -> void:
 	var want := Input.MOUSE_MODE_VISIBLE if menu or (not pad_active and Time.get_ticks_msec() - mouse_move_ms < AIM_SHOW_MS) else Input.MOUSE_MODE_HIDDEN
 	if Input.mouse_mode != want:
 		Input.mouse_mode = want
+	click_block = (click_block or menu) and Input.is_action_pressed("goto")
 	if home:
 		hud.msg.visible = false
 		if intro:
@@ -2508,7 +2510,7 @@ func _process(delta: float) -> void:
 		place_mode = true
 	if Input.is_action_just_pressed("rotate"):
 		place_vertical = not place_vertical
-	if place_mode and (Input.is_action_just_pressed("goto") or (pad_active and Input.is_action_just_pressed("fire"))):
+	if place_mode and not click_block and (Input.is_action_just_pressed("goto") or (pad_active and Input.is_action_just_pressed("fire"))):
 		var on_row := false
 		for b in (build_rows if Input.is_action_just_pressed("goto") else []):
 			if b[0].has_point(hud.ctl.get_local_mouse_position()):
@@ -2516,12 +2518,12 @@ func _process(delta: float) -> void:
 				on_row = true
 		if not on_row:
 			_order_build(cursor_world())
-	elif not place_mode and not hero.dead and Input.is_action_just_pressed("goto") and _mouse_on_hero():
+	elif not place_mode and not click_block and not hero.dead and Input.is_action_just_pressed("goto") and _mouse_on_hero():
 		# clicking Rook selects him: while selected he turns to face the nearest dead and aims at it
 		hero_selected = not hero_selected
 		sfx("click", hero.wpos, -8.0)
 		goto_t = 99.0  # holding the button after selecting doesn't start a walk
-	elif not place_mode and not hero.dead and Input.is_action_pressed("goto"):
+	elif not place_mode and not click_block and not hero.dead and Input.is_action_pressed("goto"):
 		goto_t -= delta
 		if Input.is_action_just_pressed("goto") or goto_t <= 0.0:
 			# click (or hold) to walk there; clicking a supply spot walks to it; searching is always E
@@ -3702,8 +3704,6 @@ func _panel_tick() -> void:
 			_folk_pick(pick)
 		else:
 			_bench_pick(pick)
-		if panel == "":
-			goto_t = 99.0  # a click that closes the box doesn't start a walk
 
 
 func _draw_panel(vp: Vector2) -> void:
