@@ -54,7 +54,7 @@ var map_info: Dictionary
 var paused := false
 var show_help := true
 var inv_open := false
-var panel := ""  # an open choice box: "bench" (the workbench) or "loot"; the world stands still behind it
+var panel := ""  # an open choice box: "bench" (the workbench), "loot" or "folk" (somebody at the base); the world stands still behind it
 var pad_active := false
 var inv_sel := 0  # focused card in the inventory: pistol, shotgun, bat, meds
 var help_tab := -1  # -1: follow the last device used; 0 keyboard & mouse; 1 controller
@@ -194,6 +194,7 @@ func _ready() -> void:
 	hero.wpos = Vector2(165, 440) + BASE_OFS
 	world_node.add_child(hero)
 	hero.init()
+	folk.setup(self)
 	cam = Camera2D.new()
 	cam.limit_left = -int(map_info.ox)
 	cam.limit_top = -int(map_info.oy)
@@ -509,6 +510,9 @@ func in_fog(p: Vector2) -> bool:
 
 func _update_ghosts() -> void:
 	hero.ghost.visible = not hero.dead and _occluded(hero)
+	for p in folk.people:
+		p.visible = p.state != "out" and not in_fog(p.wpos)
+		p.ghost.visible = p.visible and _occluded(p)
 	for z in zombies:
 		z.visible = not in_fog(z.wpos)
 		z.ghost.visible = z.visible and not z.dead and _occluded(z)
@@ -1703,15 +1707,20 @@ func save_game() -> void:
 		"barricades": barricades.map(func(b): return [b.c.x, b.c.y, b.v, b.hp, b.steel]),
 		"spikes": spikes.map(func(b): return [b.c.x, b.c.y, b.v, b.hits]),
 		"drops": drops.map(func(l): return [l.pos.x, l.pos.y, l.items, l.at]),
+		"folk": folk.to_dict(),
 		"bikes": bikes.map(func(b): return [b.pos.x, b.pos.y, b.facing]),
 		"zombies": zombies.filter(func(z): return not z.dead and not z.indoor).map(func(z): return [z.wpos.x, z.wpos.y, z.kind, z.hp, z.max_hp, z.spd_mult]),
 	}
+	_write_save(d)
+	_quest_save()
+
+
+func _write_save(d: Dictionary) -> void:
 	var f := FileAccess.open(_slot_path(slot), FileAccess.WRITE)
 	f.store_string(JSON.stringify(d))
 	f.close()
 	save_info = d
 	slots[slot - 1] = d
-	_quest_save()
 
 
 func load_game(morning := false) -> void:
@@ -1793,6 +1802,7 @@ func load_game(morning := false) -> void:
 		is_night = false
 		phase_t = 0.0
 		spawn_left = 0
+	folk.from_dict(d.get("folk", {}), morning)
 	show_msg("Welcome back, %s. %s %d." % [player_name, "Night" if is_night else "Day", day])
 	# the quest goes back to where it stood in this save (older saves have no quest data: leave it)
 	# (only when it's the same quest: a save from before the last quest finished leaves the new one alone)
@@ -1918,7 +1928,8 @@ var interior = null  # the building Rook is inside, or null
 var door_l = null  # the town supply spot he came in by
 var town_loot_n := 0  # loot past this index belongs to the open interior
 var room_state := {}  # door index -> {"caches": [[searched, items, opened]], "dead": [spot indexes still standing]}; cleared at dawn
-var survivor = null
+var survivor = null  # the one hiding or following; at the base they join folk
+var folk := Folk.new()
 var cam_limits := []
 var fade := 0.0
 
@@ -1937,8 +1948,14 @@ func survivor_near(p: Vector2) -> bool:
 	return survivor != null and not survivor.dead and survivor.state == "hiding" and survivor.wpos.distance_to(p) < 22.0
 
 
-# E: the door or a hiding survivor; false when there's nothing here to use
+# E: somebody at the base, the door or a hiding survivor; false when there's nothing here to use
 func try_use(p: Vector2) -> bool:
+	var o = folk.near(p)
+	if o != null and hero.riding == null:
+		if o.state == "home":  # (down: holding E helps them, see folk.gd)
+			folk.talk = o
+			open_panel("folk")
+		return true
 	if survivor_near(p):
 		survivor.state = "follow"
 		show_msg("\"You came back for me?\" They'll follow you. Get them to the base.")
@@ -1949,7 +1966,7 @@ func try_use(p: Vector2) -> bool:
 	if d != null and hero.riding == null:
 		enter(d)
 		return true
-	return false
+	return folk.body_near(p) != null  # holding E buries them, see folk.gd
 
 
 func enter(d: Dictionary) -> void:
@@ -1983,12 +2000,13 @@ func enter(d: Dictionary) -> void:
 			z.heard_t = 12.0
 	# the rescue: whoever the quest sends Rook for is hiding in the farthest room
 	var t := quests.task()
-	if survivor == null and t.get("type", "") in ["enter", "rescue"] and _rescue_door() == d.pos and interior.survivor_spot != Vector2.INF:
-		survivor = SurvivorScript.new()
-		survivor.main = self
+	var sent: bool = t.get("type", "") in ["enter", "rescue"] and _rescue_door() == d.pos and interior.survivor_spot != Vector2.INF
+	if sent and t.type == "enter":
+		_clear_survivor()
+	if sent and survivor == null:
+		survivor = folk.newcomer()
 		survivor.wpos = interior.survivor_spot
-		world_node.add_child(survivor)
-		survivor.init()
+		survivor.sync()
 	cam_limits = [cam.limit_left, cam.limit_top, cam.limit_right, cam.limit_bottom]
 	cam.limit_left = -10000000
 	cam.limit_top = -10000000
@@ -2048,7 +2066,8 @@ func _update_interior(delta: float) -> void:
 	if survivor != null:
 		survivor.tick(delta)
 		if survivor.state == "follow" and in_base(survivor.wpos) and not quests.task().get("type", "") in ["enter", "rescue", "escort"]:
-			survivor.state = "home"  # safe: they stay at the base
+			folk.join(survivor)  # safe
+			survivor = null
 	if interior != null and hero.wpos.y > interior.bounds.end.y + 1.0:
 		leave()
 
@@ -2065,11 +2084,18 @@ func zombie_woke(z) -> void:
 
 
 func survivor_died() -> void:
-	show_msg("The survivor is dead.")
+	show_msg("%s is dead." % survivor.who)
+	if interior == null:  # (the inside of a building isn't a place on the map: no body to come back to)
+		folk.leave_body(survivor)
 	_quest_event("survivor_dead", {})
-	survivor.queue_free()
-	survivor.ghost.queue_free()
-	survivor = null
+	_clear_survivor()
+
+
+func _clear_survivor() -> void:
+	if survivor != null:
+		survivor.ghost.queue_free()
+		survivor.queue_free()
+		survivor = null
 
 
 # the door of the building the rescue sends Rook into
@@ -2494,6 +2520,7 @@ func _process(delta: float) -> void:
 	hero.tick(delta)
 	hugging = not hero.dead and _hugging_building()
 	_update_interior(delta)
+	folk.tick(delta)
 	_quest_event("tick", {"pos": hero.wpos, "in_base": in_base(hero.wpos), "survivor_home": survivor != null and survivor.state == "follow" and in_base(survivor.wpos), "riding": hero.riding != null, "scrap": scrap, "meds": meds,
 		"chased": zombies.any(func(z): return not z.dead and z.chasing)})
 	for z in zombies.duplicate():
@@ -2546,6 +2573,7 @@ func _alive_count() -> int:
 
 
 func _start_night() -> void:
+	folk.dusk()
 	is_night = true
 	phase_t = 0.0
 	spawn_total = roundi((24 + 14 * (day - 1)) * df("count"))
@@ -2566,6 +2594,7 @@ func _start_day() -> void:
 		l.erase("opened")  # restocked: searching it counts again
 	show_msg("Dawn. You survived night %d. The town has been restocked." % (day - 1))
 	_quest_event("dawn", {"core_frac": core_hp / CORE_MAX})
+	folk.dawn()  # after the quest has judged the night
 	save_game()
 
 
@@ -2640,6 +2669,9 @@ func explode(p: Vector2, r: float, dmg: float) -> void:
 	sfx("explode", p, 2.0)
 	if not hero.dead and hero.wpos.distance_to(p) < r:
 		hero.hurt(dmg)
+	for o in folk.people:
+		if o.wpos.distance_to(p) < r:
+			o.hurt(dmg)
 	for z in zombies:
 		if not z.dead and z.wpos.distance_to(p) < r:
 			z.damage(dmg, (z.wpos - p).normalized(), "blast")
@@ -3003,6 +3035,8 @@ func _draw_quest(vp: Vector2) -> void:
 	_t(Vector2(x, r.position.y + 13), "%s  %d/%d" % [str(quests.cur.name).to_upper(), int(quests.cur.step) + 1, quests.cur.tasks.size()], 7, C_AMBER)
 	# marker: on screen, a ring on the ground and a badge with the task's icon above it;
 	# off screen, the badge sits on the screen edge with a notch toward the place and the distance under it
+	if interior == null and folk.people.any(func(p): return p.state == "down"):
+		return  # somebody is down: that marker comes first
 	var target = _quest_target()
 	if target == null or paused or show_help or inv_open or quest_fail or panel != "":
 		return
@@ -3022,14 +3056,36 @@ func _draw_quest(vp: Vector2) -> void:
 		c.draw_line(bc + Vector2(0, 12), sp + Vector2(0, -3), Color(C_AMBER, 0.5), 1.0)
 		_marker_badge(bc, icon, Vector2(0, 1))
 		return
+	_edge_mark(vp, sp, icon, "%d m" % int(round(hero.wpos.distance_to(target) / M_UNITS)))
+
+
+# a badge on the edge of the screen, pointing at a place off it (sp: where that is in screen terms)
+func _edge_mark(vp: Vector2, sp: Vector2, icon: String, under: String) -> void:
 	var ctr := vp / 2.0
 	var d := (sp - ctr).normalized()
 	var inner := Rect2(Vector2(30, 34), vp - Vector2(60, 84))  # clear of the corner hints at the bottom
 	var k := minf(absf((inner.size.x / 2.0) / d.x) if d.x != 0 else INF, absf((inner.size.y / 2.0) / d.y) if d.y != 0 else INF)
 	var bc := _clear_of_bars(ctr + d * k, vp)
 	_marker_badge(bc, icon, d)
-	var dist := "%d m" % int(round(hero.wpos.distance_to(target) / M_UNITS))
-	_t(bc + Vector2(-20, 24), dist, 6, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, 40)
+	_t(bc + Vector2(-20, 24), under, 6, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, 40)
+
+
+# whoever is down: how long they have, over their head or on the screen's edge
+func _draw_down(vp: Vector2) -> void:
+	if interior != null or paused or show_help or inv_open or quest_fail or panel != "":
+		return
+	if folk.bury_t > 0.0:
+		_hbar(Rect2(get_viewport().get_canvas_transform() * iso(hero.wpos) + Vector2(-20, -40), Vector2(40, 4)), folk.bury_t / Folk.BURY_LEN, C_AMBER)
+	for p in folk.people:
+		if p.state != "down":
+			continue
+		var sp: Vector2 = get_viewport().get_canvas_transform() * iso(p.wpos)
+		var left := "%s  %d s" % [p.who, ceili(p.down_t)]
+		if not Rect2(Vector2(8, 8), vp - Vector2(16, 16)).has_point(sp):
+			_edge_mark(vp, sp, "meds", "%d s" % ceili(p.down_t))
+			continue
+		_t(sp + Vector2(-40, -32), left, 7, C_RED, HORIZONTAL_ALIGNMENT_CENTER, 80)
+		_hbar(Rect2(sp + Vector2(-20, -28), Vector2(40, 4)), p.help_t / Folk.HELP_LEN if p.help_t > 0.0 else p.down_t / Folk.DOWN_LEN, C_AMBER if p.help_t > 0.0 else C_RED)
 
 
 # what stands along the bottom of the screen right now: quick bar, corner hints, and the build row or a cache's box
@@ -3157,10 +3213,7 @@ func _quest_fail_pick(i: int) -> void:
 	quests.restart_quest()
 	_quest_save()
 	quest_fail = false
-	if survivor != null:  # the rescue starts over: they're back in hiding (or simply gone)
-		survivor.ghost.queue_free()
-		survivor.queue_free()
-		survivor = null
+	_clear_survivor()  # the rescue starts over: they're back in hiding (or simply gone)
 	if not quests.cur.is_empty():
 		show_msg("%s starts over. %s." % [quests.cur.name, quests.task().text])
 
@@ -3187,7 +3240,7 @@ var drops: Array = []  # {pos, items, searched, opened, at: door index of the bu
 
 # a pile gives way to anything else E does here
 func _drop_near(p: Vector2):
-	if door_near(p) != null or bench_near(p) or bike_near(p) != null or survivor_near(p):
+	if door_near(p) != null or bench_near(p) or bike_near(p) != null or survivor_near(p) or folk.near(p) != null:
 		return null
 	for l in drops:
 		if l.at == _here() and l.pos.distance_to(p) < 16.0:
@@ -3394,6 +3447,13 @@ func _mend_cost() -> int:
 	return mini(scrap, ceili(_to_mend().reduce(func(a, b): return a + _bar_max(b) - b.hp, 0.0) / MEND_HP))
 
 
+func mend(left: float) -> void:
+	for b in _to_mend():
+		var add := minf(left, _bar_max(b) - b.hp)
+		b.hp += add
+		left -= add
+
+
 func bench_near(p: Vector2) -> bool:
 	return p.distance_to(CORE) < BENCH_DIST
 
@@ -3456,12 +3516,13 @@ func _bench_pick(id: String) -> void:
 			var n := _mend_cost()
 			if not is_night and n > 0:
 				scrap -= n
-				var left := n * MEND_HP
-				for b in _to_mend():
-					var add := minf(left, _bar_max(b) - b.hp)
-					b.hp += add
-					left -= add
+				mend(n * MEND_HP)
 				done = "Barricades mended."
+		"bed":
+			if folk.beds < Folk.MAX_BEDS and scrap >= Folk.BED_COST:
+				scrap -= Folk.BED_COST
+				folk.add_bed()
+				done = "The base has %d beds." % folk.beds
 		"flood":
 			if not floodlight and unlocked("flood") and scrap >= FLOOD_COST:
 				scrap -= FLOOD_COST
@@ -3474,7 +3535,18 @@ func _bench_pick(id: String) -> void:
 	sfx("reload", hero.wpos, -4.0)
 
 
-# ---------- choice box shared by the workbench and an opened cache ----------
+func _folk_pick(id: String) -> void:
+	if id == "close":
+		panel = ""
+	elif is_night or folk.talk.guest:
+		sfx("dry", hero.wpos, -8.0)
+	else:
+		folk.talk.job = id
+		sfx("click", hero.wpos, -6.0)
+		panel_note = "A scavenger may not come back." if id == "scavenger" else "%s is your %s." % [folk.talk.who, id]
+
+
+# ---------- choice box shared by the workbench, an opened cache and the people at the base ----------
 var panel_sel := 0
 var panel_rows: Array = []  # [rect, id]
 var panel_note := ""
@@ -3504,6 +3576,12 @@ func panel_items() -> Array:
 		out.push_front({"id": "all", "label": "TAKE ALL", "sub": "", "note": "", "ok": some})
 		out.append({"id": "close", "label": "LEAVE THE REST", "sub": "", "note": "", "ok": true})
 		return out
+	if panel == "folk":
+		for k in Folk.JOBS:
+			out.append({"id": k, "label": Folk.JOBS[k][0], "sub": "now" if folk.talk.job == k and not folk.talk.guest else "", "ok": not is_night and not folk.talk.guest,
+				"note": "No bed: moves on at dawn." if folk.talk.guest else ("Jobs change by daylight." if is_night else Folk.JOBS[k][1])})
+		out.append({"id": "close", "label": "CLOSE", "sub": "", "note": "", "ok": true})
+		return out
 	if bench_tab == 1:
 		var bad := _to_mend().size()
 		for q in [["repair", "REPAIR THE GENERATOR", core_hp < CORE_MAX, _repair_cost(), "Health %d / %d. One scrap restores %d." % [ceili(core_hp), int(CORE_MAX), int(REPAIR_HP)]],
@@ -3512,6 +3590,8 @@ func panel_items() -> Array:
 			out.append({"id": q[0], "label": q[1], "ok": q[2] and q[3] > 0 and not dark, "sub": "%d scrap" % maxi(1, q[3]) if q[2] else "good as new",
 				"note": "Too dangerous at night. Wait for daylight." if dark else q[4]})
 		var open := unlocked("flood")
+		out.append({"id": "bed", "label": "ANOTHER BED", "ok": folk.beds < Folk.MAX_BEDS and scrap >= Folk.BED_COST, "sub": "done" if folk.beds >= Folk.MAX_BEDS else "%d scrap" % Folk.BED_COST,
+			"note": "%d of %d beds taken." % [folk.residents().size(), folk.beds]})
 		out.append({"id": "flood", "label": "FLOODLIGHT", "ok": open and not floodlight and scrap >= FLOOD_COST, "sub": "done" if floodlight else ("%d scrap" % FLOOD_COST if open else "%d points" % UNLOCK.flood),
 			"note": "Lights the gate at night: aim from farther." if open or floodlight else "Locked. You have %d quest points." % quests.points})
 		out.append({"id": "close", "label": "CLOSE", "sub": "", "note": "", "ok": true})
@@ -3565,6 +3645,8 @@ func _panel_tick() -> void:
 		panel_note = ""
 		if panel == "loot":
 			_loot_pick(pick)
+		elif panel == "folk":
+			_folk_pick(pick)
 		else:
 			_bench_pick(pick)
 		if panel == "":
@@ -3584,8 +3666,8 @@ func _draw_panel(vp: Vector2) -> void:
 	var o := ((vp - Vector2(W, H)) / 2.0).floor()
 	c.draw_style_box(_sb(Color(0.07, 0.08, 0.09, 0.97), C_EDGE, 4), Rect2(o, Vector2(W, H)))
 	c.draw_rect(Rect2(o + Vector2(1, 1), Vector2(W - 2, 2)), C_AMBER)
-	_t(o + Vector2(12, 18), "WORKBENCH" if panel == "bench" else ("DROPPED THINGS" if drops.has(loot_open) else "SUPPLY CACHE"), 8, C_AMBER)
-	_t(o + Vector2(0, 18), "%d scrap" % scrap if panel == "bench" else "bag %d / %d" % [_bag_stacks().size(), bag_slots()], 7, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, W - 12)
+	_t(o + Vector2(12, 18), "WORKBENCH" if panel == "bench" else folk.talk.who.to_upper() if panel == "folk" else ("DROPPED THINGS" if drops.has(loot_open) else "SUPPLY CACHE"), 8, C_AMBER)
+	_t(o + Vector2(0, 18), "%d scrap" % scrap if panel == "bench" else "health %d / %d" % [ceili(folk.talk.hp), int(folk.talk.max_hp)] if panel == "folk" else "bag %d / %d" % [_bag_stacks().size(), bag_slots()], 7, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, W - 12)
 	var y := o.y + 26
 	bench_tabs.clear()
 	if panel == "bench":
@@ -3611,7 +3693,7 @@ func _draw_panel(vp: Vector2) -> void:
 		if it.note != "":
 			_t(Vector2(tx, r.position.y + 28), it.note, 7, C_TEXT if sel else C_MUTE)
 		panel_rows.append([r, it.id])
-	_t(Vector2(o.x, y + 9), panel_note if panel_note != "" else (("A: pick   LB: open the bag   B: close" if pad_active else "E / click: pick   Tab: open the bag   Esc: close") if panel != "bench" else ("Left / right: tab   A: pick   B: close" if pad_active else "Left / right: tab   E / click: pick   Esc: close")), 6, C_AMBER if panel_note != "" else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
+	_t(Vector2(o.x, y + 9), panel_note if panel_note != "" else ("A: pick   B: close" if pad_active else "E / click: pick   Esc: close") if panel == "folk" else (("A: pick   LB: open the bag   B: close" if pad_active else "E / click: pick   Tab: open the bag   Esc: close") if panel != "bench" else ("Left / right: tab   A: pick   B: close" if pad_active else "Left / right: tab   E / click: pick   Esc: close")), 6, C_AMBER if panel_note != "" else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
 
 
 # how much noise a cache makes, from what's in it (0..1): scrap metal and a shotgun clank, loose rounds
@@ -4353,9 +4435,15 @@ func _use_prompt() -> Variant:
 		return null
 	if survivor_near(hero.wpos):
 		return ["Get them out", true]
+	var o = folk.near(hero.wpos)
+	if o != null and hero.riding == null:
+		return ["Talk to " + o.who, true] if o.state == "home" else (["Hold to help " + o.who, true] if meds > 0 else ["%s needs meds" % o.who, false])
 	var d = door_near(hero.wpos)
 	if d != null and hero.riding == null:
 		return ["Go inside the " + Quests.kind_name(d.kind), true]
+	var b = folk.body_near(hero.wpos)
+	if b != null:
+		return ["Hold to bury " + b.name, true]
 	if interior != null and hero.wpos.distance_to(interior.exit_pos) < 24.0:
 		return ["Walk out the door to leave", false]
 	if loot_near(hero.wpos) == null and hero.riding == null and bike_near(hero.wpos) != null:
@@ -4364,6 +4452,9 @@ func _use_prompt() -> Variant:
 		return ["Use the workbench", true]
 	if hero.riding != null and time < ride_hint_until:
 		return ["Get off", true]
+	var g = folk.grave_near(hero.wpos)
+	if g != null:
+		return ["%s. Lost on day %d." % [g.name, g.day], false]
 	return null
 
 
@@ -4475,6 +4566,7 @@ func _draw_hud() -> void:
 		_draw_minimap(vp)  # the inventory takes the right half, where the minimap sits
 	if not game_over:
 		_draw_quest(vp)
+		_draw_down(vp)
 	if interior != null and not inv_open:
 		var nm: String = Quests.kind_name(interior.kind).to_upper()
 		var w := _tw(nm, 8) + 20

@@ -5,7 +5,7 @@ extends "res://scripts/actor.gd"
 var kind := "walker"
 var t: Dictionary
 var state := "move"  # move, attack, hit, dead
-var target = null  # null (wander), "hero", "core", or a barricade Dictionary
+var target = null  # null (wander), "hero", "core", somebody at the base (survivor.gd), or a barricade Dictionary
 var path := PackedVector2Array()
 var path_i := 0
 var repath := 0.0
@@ -188,7 +188,8 @@ func _choose_target() -> void:
 		target = null  # asleep on its feet where it stands
 		wander_to = wpos
 	elif main.is_night:
-		target = "core"
+		var p = main.folk.prey(wpos)  # somebody from the base close by comes before the generator
+		target = p if p != null else "core"
 	else:
 		target = null
 		if wpos.distance_to(wander_to) < 8.0 or randf() < 0.05:
@@ -209,6 +210,8 @@ func _goal() -> Vector2:
 		return target
 	if target is String:
 		return main.hero.wpos if target == "hero" else main.CORE
+	if target is Node2D:
+		return target.wpos
 	if target is Dictionary:
 		var r: Rect2 = target.rect
 		return Vector2(clampf(wpos.x, r.position.x, r.end.x), clampf(wpos.y, r.position.y, r.end.y))
@@ -218,6 +221,8 @@ func _goal() -> Vector2:
 func _target_radius() -> float:
 	if target is String:
 		return 4.0 if target == "hero" else 12.0
+	if target is Node2D:
+		return target.radius
 	return 0.0
 
 
@@ -227,6 +232,8 @@ func _deal_damage() -> void:
 			main.hero.hurt(t.dmg)
 		else:
 			main.damage_core(t.dmg)
+	elif target is Node2D:
+		target.hurt(t.dmg)
 	elif target is Dictionary:
 		main.damage_barricade(target, t.dmg * 1.5 * main.df("dmg"))
 
@@ -256,7 +263,7 @@ func damage(amount: float, dir: Vector2, weapon := "") -> void:
 		anim = ""
 		main.on_zombie_died(self)
 		return
-	if weapon == "spikes":  # nobody to blame: it keeps going where it was going
+	if weapon in ["spikes", "guard"]:  # nobody to blame: it keeps going where it was going
 		return
 	move(dir * 2.5)
 	target = "hero"

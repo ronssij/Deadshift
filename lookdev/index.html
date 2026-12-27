@@ -331,18 +331,21 @@ const torn=(cl,sk,s)=>(x,y,z)=>{const r=r3(x*1.4,y*1.4,z*1.4,s);return r<.12?sk:
 const zFace=(sk,ey)=>(x,y,z)=>{if(x>1.9){if(Math.abs(Math.abs(y)-1.05)<.5&&z>-.1&&z<.7)return ey;if(Math.abs(y)<.9&&z<-1.1&&z>-1.8)return '#3a1414';if(z<-1.8&&Math.abs(y)<1.2&&r3(x*3,y*3,z*3,4)<.5)return '#6e1b1b';}if(r3(x*2,y*2,z*2,9)<.07)return dk(sk,.8);return sk;};
 
 function heroSpec(v={}){
-  const top=v.top||'#c9952f',tD=dk(top,.72),riot=v.armor=='riot';
-  return {id:'hero'+(v.id||''),col:{skin:'#d9a07a',pants:'#3a4656',boots:'#4a3322',belt:'#3a2a1c',top,sleeve:top,fore:riot?'#33465a':undefined,hand:v.gloves||'#d9a07a'},
+  const top=v.top||'#c9952f',tD=dk(top,.72),riot=v.armor=='riot',sk=v.skin||'#d9a07a',hr=v.hair||'#3b2618',cap=v.cap||'#2c7a73',capD=v.cap?dk(cap,.8):'#246661';
+  return {id:'hero'+(v.id||''),col:{skin:sk,pants:v.pants||'#3a4656',boots:'#4a3322',belt:'#3a2a1c',top,sleeve:top,fore:riot?'#33465a':undefined,hand:v.gloves||sk},
     topFx:(x,y,z)=>{if(x>1.5&&Math.abs(y)<.3)return tD;if(z>2.7&&x>1&&Math.abs(y)<1)return '#e8e2d4';if(x>1.3&&Math.abs(Math.abs(y)-1.9)<.65&&z>-2.6&&z<-1.1)return tD;return top;},
-    face:(x,y,z)=>{if(x>1.9){if(Math.abs(Math.abs(y)-1.05)<.42&&z>0&&z<.7)return '#2a1a14';if(Math.abs(Math.abs(y)-1.05)<.62&&z>=.85&&z<1.35)return '#3b2618';if(Math.abs(y)<.75&&z<-1.25&&z>-1.65)return '#8a4a3a';if(v.mask&&z<-.4)return '#a3362a';if(z<-.6&&r3(x*3,y*3,z*3,2)<.4)return '#a8735a';}return '#d9a07a';},
+    face:(x,y,z)=>{if(x>1.9){if(Math.abs(Math.abs(y)-1.05)<.42&&z>0&&z<.7)return '#2a1a14';if(Math.abs(Math.abs(y)-1.05)<.62&&z>=.85&&z<1.35)return hr;if(Math.abs(y)<.75&&z<-1.25&&z>-1.65)return '#8a4a3a';if(v.mask&&z<-.4)return '#a3362a';if(v.beard&&z<-.5)return hr;if(!v.smooth&&z<-.6&&r3(x*3,y*3,z*3,2)<.4)return v.skin?dk(sk,.8):'#a8735a';}return sk;},
     head(up,hc){
       if(v.hood){up.push(El([hc[0]-.2,0,hc[2]+.3],[3.4,3.3,3.5],(x,y,z)=>x>1.8&&z<1.3&&z>-2.6?null:(z>2.4?dk(v.hood,.85):v.hood)));return;}
-      up.push(El([hc[0]-.35,0,hc[2]+.6],[3.1,2.95,3.0],(x,y,z)=>(x<-.2||z>1.0)?(r3(x*2,y*2,z*2,1)<.22?'#2a1a10':'#3b2618'):null));
+      if(!v.bald)up.push(El([hc[0]-.35,0,hc[2]+.6],[3.1,2.95,3.0],(x,y,z)=>(x<-.2||z>1.0)?(r3(x*2,y*2,z*2,1)<.22?(v.hair?dk(hr,.75):'#2a1a10'):hr):null));
+      if(v.long)up.push(El([hc[0]-1.7,0,hc[2]-1.4],[1.9,2.9,4.2],(x,y,z)=>r3(x*2,y*2,z,1)<.25?dk(hr,.75):hr));
+      if(v.tail)up.push(Cp([hc[0]-3,0,hc[2]+1],[hc[0]-4.6,0,hc[2]-3.6],1.1,hr));
       if(v.hat){up.push(El([hc[0],0,hc[2]+2.3],[2.9,2.8,1.6],(x,y,z)=>z>-.3?(Math.abs(z+.1)<.3?'#3a2a1c':'#6b4a2e'):null),El([hc[0],0,hc[2]+2.0],[5,4.8,.35],'#5e4126'));return;}
-      if(v.mask)return;
-      up.push(El([hc[0]+.1,0,hc[2]+1.7],[3.15,3.05,1.75],(x,y,z)=>z>-.15?(z>1.25&&Math.abs(y)<.45?'#246661':'#2c7a73'):null),El([hc[0]+2.7,0,hc[2]+1.25],[1.7,2.5,.32],'#246661'));
+      if(v.mask||v.bald||v.bare)return;
+      up.push(El([hc[0]+.1,0,hc[2]+1.7],[3.15,3.05,1.75],(x,y,z)=>z>-.15?(z>1.25&&Math.abs(y)<.45?capD:cap):null),El([hc[0]+2.7,0,hc[2]+1.25],[1.7,2.5,.32],capD));
     },
     extra(up,{hz,tz,shz,P}){
+      if(v.pack===0){if(P.gun=='back')up.push(Cp([-2.4,-3.4,shz+1.8],[-1.6,3.2,hz+.5],.45,'#2a2e33'));return;}
       const pk=v.pack||1;
       up.push(El([-3.5-(pk-1)*.8,0,tz+.2],[1.7*pk,2.7,3.3*pk],(x,y,z)=>z>1.9*pk?'#5a482e':(x<-1.2&&Math.abs(y)<1.2&&z<0&&z>-2.2?'#5a482e':'#6a5638')));
       up.push(Cp([-3.3,-3.3,shz+1.1+(pk-1)*2],[-3.3,3.3,shz+1.1+(pk-1)*2],1.2,t=>Math.abs(t-.2)<.05||Math.abs(t-.8)<.05?'#3a2a1c':'#8a3e2e'));
@@ -361,6 +364,14 @@ function heroSpec(v={}){
     }};
 }
 const HERO=heroSpec(),HERO_ARMOR=[heroSpec({id:'_vest',armor:'vest'}),heroSpec({id:'_riot',armor:'riot'})];
+// the people who live at the base: Rook's moves, other hair, skin and clothes
+const FOLK=[{top:'#4f6b4a',skin:'#c68a63',hair:'#2a1c16',pants:'#4a4038',long:1,bare:1,smooth:1},{top:'#7d3b34',skin:'#e0b08c',hair:'#9a968e',pants:'#3b3f45',beard:1,cap:'#34425c'},
+  {top:'#4a678a',skin:'#7a4e34',hair:'#1c1512',pants:'#4b4337',bare:1},{top:'#b7b2a2',skin:'#ecc2a2',hair:'#a2512a',pants:'#2f3a35',tail:1,bare:1,smooth:1},
+  {top:'#5b4f6e',skin:'#b57a52',pants:'#33363c',hood:'#5b4f6e',smooth:1},{top:'#b5562a',skin:'#5d3a26',hair:'#1c1512',pants:'#3a4656',bald:1,beard:1}].map((v,i)=>({...heroSpec({...v,pack:0,id:i}),id:'folk'+i}));
+// what stands in the base for them: a cot with a blanket, and a grave of heaped earth with a plank cross
+function cot(){return [Bx([-13,-5.5,1.5],[13,5.5,3.2],(x,y,z)=>x>18?(vn(x/3,y/3,71)>.6?'#a39c88':'#b8b19c'):(y|0)%5==0?'#3f4a3a':(vn(x/4,y/4,72)>.66?'#4c5a45':'#5b6b52')),El([10,0,3.8],[2.6,4,1.3],'#c9c3b2'),
+  ...[[-12,-5],[-12,5],[12,-5],[12,5]].map(([x,y])=>Cp([x,y,0],[x,y,2],.7,'#6b6f72'))];}
+function grave(){return [El([0,0,.6],[5,8,2],(x,y,z)=>vn(x/2,y/2,73)>.6?'#4a3726':'#5c4531'),Cp([0,-8,0],[0,-8,12],.9,'#7a5a3a'),Cp([-3.6,-8,8.6],[3.6,-8,9],.9,'#6b4a30'),El([2.6,5,2],[1.6,1.3,1.1],'#8a8680'),El([-3,4,1.8],[1.3,1.2,1],'#9a968c')];}
 const ZS={
   walker:{name:'Walker',line:'The common dead. Slow, arms out, arrives in crowds. Most of every night wave.',stats:[1,2,2],reach:1,lean0:.18,
     col:{skin:'#9aa886',pants:'#3f4a5c',boots:'#2f2a26',top:'#a49d90',sleeve:'#a49d90',fore:'#9aa886'},topFx:torn('#a49d90','#9aa886',1),face:zFace('#9aa886','#f1edc4'),
@@ -448,10 +459,10 @@ const DIRS=['S','SW','W','NW','N','NE','E','SE'],DROT=DIRS.map((_,k)=>Math.PI/2+
 const SC=new Map();
 function sprite(S,anim,fi,k,scale){
   const id=S.id+'|'+anim+'|'+fi+'|'+k+'|'+scale;let v=SC.get(id);if(v)return v;
-  const A=S===HERO||S.id.startsWith('hero')?HANIM[anim]:ZANIM[anim],t=fi/A.n,P=A===HANIM[anim]?A.f(t,k):A.f(S,t);
+  const A=isHero(S)?HANIM[anim]:ZANIM[anim],t=fi/A.n,P=A===HANIM[anim]?A.f(t,k):A.f(S,t);
   v=render(build(S,P),{rot:DROT[k],scale});SC.set(id,v);return v;
 }
-const isHero=S=>S.id.startsWith('hero');
+const isHero=S=>/^(hero|folk)/.test(S.id);
 const animsOf=S=>isHero(S)?Object.keys(HANIM):Object.keys(ZANIM);
 const nOf=(S,a)=>(isHero(S)?HANIM:ZANIM)[a].n;
 
@@ -1403,7 +1414,7 @@ function weather(P,s){return P.map(p=>{if(p.e||p.t=='c'||p.c==null)return p;cons
     if(vn(h/9,zz/9+s,76)>.8)return '#7a4a2a';
     return c;};return q;});}
 for(let i=0;i<GOBJ.length;i++){const o=GOBJ[i];if(o.lamp||o.lampS||o.tl||o.fire)continue;o.P=weather(o.P,i*.37);}
-window.__DS={sack,HERO_ARMOR,jersey,steel,spikes,floodRig,swapXY,GOBJ,gAtGame,MAP,render,build,sprite,OBJ,HERO,ZS,HANIM,ZANIM,gAt,rgb,pbox,isHero,animsOf,nOf,bicycle,BIKE_COL,DROT};
+window.__DS={sack,HERO_ARMOR,FOLK,cot,grave,jersey,steel,spikes,floodRig,swapXY,GOBJ,gAtGame,MAP,render,build,sprite,OBJ,HERO,ZS,HANIM,ZANIM,gAt,rgb,pbox,isHero,animsOf,nOf,bicycle,BIKE_COL,DROT};
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
 }
 </script>

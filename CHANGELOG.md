@@ -8,8 +8,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- People you rescue now live and work at the base.
+- Give them a job: guard, mechanic or scavenger.
+- Badly hurt people go down: help them up in time.
+- Bury the dead: hold E, and they get a grave by name.
 - Riot armor: a rare police station find, twice the vest.
 - Upgrade the scrap vest at the workbench, up to 80 armor.
+- Make up to two more beds at the workbench.
+- Any medium or hard quest can now ask for a rescue.
 - Drop things from the bag: R, right click, or X.
 - Dropped things wait in a sack until you pick them up.
 - Open the bag at a cache to make room for its loot.
