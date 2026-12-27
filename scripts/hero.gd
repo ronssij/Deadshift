@@ -286,6 +286,19 @@ func walk_to(p: Vector2) -> void:
 		goto_path = PackedVector2Array([p])  # no route from here (hugging a wall): walk straight
 	elif goto_path[-1].distance_to(p) < 8.0:
 		goto_path[-1] = p  # (farther off, p is somewhere he can't stand, like inside a building: stop beside it)
+	# the grid only knows 8 directions: cut its corners into straight lines wherever the way is clear
+	var out := PackedVector2Array()
+	var from := wpos
+	var direct: bool = main.straight_clear(from, goto_path[-1])
+	for i in goto_path.size() - 1:
+		if direct:
+			break
+		if not main.straight_clear(from, goto_path[i + 1]):
+			from = goto_path[i]
+			out.append(from)
+			direct = main.straight_clear(from, goto_path[-1])
+	out.append(goto_path[-1])
+	goto_path = out
 
 
 func _shotgun() -> void:
@@ -322,7 +335,8 @@ func _aim_point(mv := Vector2.ZERO) -> Vector2:
 
 func _player_input() -> Dictionary:
 	var v := Input.get_vector("left", "right", "up", "down")
-	var mv: Vector2 = main.screen_dir_to_world(v)
+	# two keys at once follow the roads, which run at 2:1 on screen, not 45 degrees; a stick points where it's pushed
+	var mv: Vector2 = main.screen_dir_to_world(v if main.pad_active else Vector2(v.x, v.y * 0.5))
 	if not goto_path.is_empty() and v.length() < 0.35:
 		mv = Vector2.ZERO  # a worn stick resting off-centre mustn't cancel a walk (to a click, or to a build spot)
 	if mv != Vector2.ZERO:

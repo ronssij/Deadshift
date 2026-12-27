@@ -146,8 +146,16 @@ func _ready() -> void:
 	# the intro plays once per launch, before the first home page; the music plays on every home page
 	intro = home and not Engine.has_meta("ds_intro_done")
 	Engine.set_meta("ds_intro_done", true)
-	if home:
+	if not demo:
 		_check_update()
+		var again := Timer.new()
+		again.wait_time = 60.0
+		again.autostart = true
+		again.timeout.connect(_check_update)
+		add_child(again)
+	if home and Engine.has_meta("ds_update_open"):
+		_update_open()
+	Engine.remove_meta("ds_update_open")
 	if not demo:
 		_start_music(MUSIC_HOME_DB if home else MUSIC_GAME_DB)
 	show_help = false  # Controls page only on request (F1 / −); the corner hint says how to open it
@@ -264,6 +272,7 @@ const XH_HOME := 10.0  # crosshair this close to Rook counts as parked: auto loc
 var cam_drag := false
 
 
+var click_block := true  # the button went down in a menu (or before this scene loaded): no walking or building until it is let go
 var melee_block := false  # set when B closes a menu; cleared once B is let go
 
 
@@ -784,7 +793,7 @@ func _load_profile() -> void:
 		auto_heal = clampi(int(cf.get_value("game", "auto_heal_at", 5)), 0, 9)
 
 
-# ---------- update alert: asks GitHub once per launch whether a newer build is out ----------
+# ---------- update alert: asks GitHub at launch and every half hour whether a newer build is out ----------
 const Updates := preload("res://scripts/updates.gd")
 var version := Updates.label(Updates.stamp())
 var update_check := true  # the Settings switch, kept in the profile
@@ -792,23 +801,32 @@ var update_new := false  # a newer build is out
 var update_rel := {}  # its download, when this copy can update itself; {} sends the player to the download page
 const Updater := preload("res://scripts/updater.gd")
 var updater = null  # the update screen is open
+const UPDATE_EVERY := 30 * 60 * 1000  # ms between questions; GitHub allows 60 an hour
+
+
+# last: when it last asked, -1 for never
+func _update_due(now: int, last: int) -> bool:
+	return update_check and not update_new and (last < 0 or now - last >= UPDATE_EVERY)
 
 
 func _check_update() -> void:
 	update_new = Engine.get_meta("ds_update_new", false)
 	update_rel = Engine.get_meta("ds_update_rel", {})
 	var build := Updates.this_build()
-	if not update_check or build <= 0 or Engine.has_meta("ds_update_new"):
+	var now := Time.get_ticks_msec()
+	if build <= 0 or not _update_due(now, Engine.get_meta("ds_update_ms", -1)):
 		return
+	Engine.set_meta("ds_update_ms", now)
 	var req := HTTPRequest.new()
 	req.timeout = 10.0
 	req.body_size_limit = 1 << 20
 	add_child(req)
 	req.request_completed.connect(_update_reply.bind(build))
+	req.request_completed.connect(func(_r, _c, _h, _b): req.queue_free())
 	req.request(Updates.API)
 
 
-# no internet, a refusal or an odd reply all mean no notice; the next launch asks again
+# no internet, a refusal or an odd reply all mean no notice; it asks again later
 func _update_reply(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray, build: int) -> void:
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
 		return
@@ -817,6 +835,8 @@ func _update_reply(result: int, code: int, _headers: PackedStringArray, body: Pa
 	if update_new and Updater.can_install():
 		update_rel = Updates.release(body.get_string_from_utf8())
 		Engine.set_meta("ds_update_rel", update_rel)
+	if update_new and not home:
+		show_msg("A new update is out. Get it from the pause menu.")
 
 
 func _update_open() -> void:
@@ -887,7 +907,7 @@ var pause_note_ms := 0
 
 
 func _pause_items() -> Array:
-	return ["yes", "no"] if pause_confirm else ["resume", "save", "diff", "restart", "settings", "title"]
+	return ["yes", "no"] if pause_confirm else ["resume", "save", "diff", "restart", "settings", "title"] + (["update"] if update_new and update_check else [])
 
 
 func _pause_tick() -> void:
@@ -946,6 +966,13 @@ func _pause_tick() -> void:
 		"title":
 			save_game()  # keep the run, so the slot can be continued from the main menu
 			get_tree().reload_current_scene()
+		"update":
+			save_game()
+			if update_rel.is_empty():
+				_update_open()  # the download page; the run stays paused
+			else:
+				Engine.set_meta("ds_update_open", true)  # the update screen lives on the home page
+				get_tree().reload_current_scene()
 		"yes":
 			Engine.set_meta("ds_skip_home", true)
 			Engine.set_meta("ds_load_save", true)
@@ -1004,12 +1031,12 @@ func _draw_pause(vp: Vector2) -> void:
 			_draw_music_row(Rect2(r.position + Vector2(0, 1), r.size), sel)
 			pause_rows.append([r, it])
 			continue
-		var txt: String = {"resume": "RESUME", "save": "SAVE GAME", "diff": "DIFFICULTY", "restart": "RESTART FROM LAST SAVE", "settings": "SETTINGS", "title": "MAIN MENU"}[it]
-		_t(r.position + Vector2(10, 15), txt, 8, C_MUTE if off else (C_AMBER if sel else C_TEXT))
+		var txt: String = {"resume": "RESUME", "save": "SAVE GAME", "diff": "DIFFICULTY", "restart": "RESTART FROM LAST SAVE", "settings": "SETTINGS", "title": "MAIN MENU", "update": "NEW UPDATE AVAILABLE"}[it]
+		_t(r.position + Vector2(10, 15), txt, 8, C_MUTE if off else (C_AMBER if sel or it == "update" else C_TEXT))
 		var sub := ""
 		if it == "restart":
 			sub = "no save yet" if off else _saved_when(save_info)
-		elif it == "title":
+		elif it in ["title", "update"]:
 			sub = "saves first"
 		elif it == "diff":
 			sub = "<  %s  >" % quests.diff.to_upper()
@@ -1896,6 +1923,19 @@ func find_path(a: Vector2, b: Vector2) -> PackedVector2Array:
 	return out
 
 
+# True when one can walk straight from a to b without touching a blocked cell or a barricade's
+func straight_clear(a: Vector2, b: Vector2) -> bool:
+	var inside: bool = interior != null and interior.bounds.grow(80.0).has_point(a)
+	var g: AStarGrid2D = interior.astar if inside else astar
+	var n := maxi(1, ceili(a.distance_to(b) / 2.0))
+	for i in n + 1:
+		var q := a.lerp(b, float(i) / n)
+		var c: Vector2i = interior.cell(q) if inside else cell_of(q)
+		if g.is_point_solid(c) or g.get_point_weight_scale(c) > 1.0:
+			return false
+	return true
+
+
 # The cell a path starts from: the one q (in cells) is in, or when that's blocked because someone stands right
 # against a wall, the nearest open one.
 func open_cell(g: AStarGrid2D, q: Vector2) -> Vector2i:
@@ -2271,6 +2311,7 @@ func _process(delta: float) -> void:
 	var want := Input.MOUSE_MODE_VISIBLE if menu or (not pad_active and Time.get_ticks_msec() - mouse_move_ms < AIM_SHOW_MS) else Input.MOUSE_MODE_HIDDEN
 	if Input.mouse_mode != want:
 		Input.mouse_mode = want
+	click_block = (click_block or menu) and Input.is_action_pressed("goto")
 	if home:
 		hud.msg.visible = false
 		if intro:
@@ -2300,7 +2341,7 @@ func _process(delta: float) -> void:
 		pause_confirm = false
 	elif Input.is_action_just_pressed("back") and (show_help or inv_open or paused or panel != "" or place_mode):
 		# controller B works like Esc: closes the Controls page, the inventory, the pause screen, or build mode
-		place_mode = false
+		_cancel_build()
 		if not show_help and not inv_open:
 			panel = ""
 		show_help = false
@@ -2365,6 +2406,8 @@ func _process(delta: float) -> void:
 								_set_auto_heal(level)
 							else:
 								_set_sound(level)
+	if place_mode and not paused and not show_help and panel == "" and BUILD_ENDS.any(func(a): return Input.is_action_just_pressed(a) and not (a == "fire" and pad_active)):
+		_cancel_build()  # and Rook does what was asked (on a controller RT puts the thing up instead)
 	if (Input.is_action_just_pressed("inventory") or Input.is_action_just_pressed("inventory_home")) and not game_over and not show_help and not paused and not quest_fail and panel in ["", "loot"]:
 		inv_open = not inv_open
 		inv_sel = ["pistol", "shotgun", "bat"].find(hero.weapon)
@@ -2402,7 +2445,7 @@ func _process(delta: float) -> void:
 		elif panel != "":
 			panel = ""
 		elif place_mode and not paused:
-			place_mode = false
+			_cancel_build()
 		else:
 			paused = not paused
 			pause_confirm = false
@@ -2467,7 +2510,7 @@ func _process(delta: float) -> void:
 		place_mode = true
 	if Input.is_action_just_pressed("rotate"):
 		place_vertical = not place_vertical
-	if place_mode and (Input.is_action_just_pressed("goto") or (pad_active and Input.is_action_just_pressed("fire"))):
+	if place_mode and not click_block and (Input.is_action_just_pressed("goto") or (pad_active and Input.is_action_just_pressed("fire"))):
 		var on_row := false
 		for b in (build_rows if Input.is_action_just_pressed("goto") else []):
 			if b[0].has_point(hud.ctl.get_local_mouse_position()):
@@ -2475,12 +2518,12 @@ func _process(delta: float) -> void:
 				on_row = true
 		if not on_row:
 			_order_build(cursor_world())
-	elif not place_mode and not hero.dead and Input.is_action_just_pressed("goto") and _mouse_on_hero():
+	elif not place_mode and not click_block and not hero.dead and Input.is_action_just_pressed("goto") and _mouse_on_hero():
 		# clicking Rook selects him: while selected he turns to face the nearest dead and aims at it
 		hero_selected = not hero_selected
 		sfx("click", hero.wpos, -8.0)
 		goto_t = 99.0  # holding the button after selecting doesn't start a walk
-	elif not place_mode and not hero.dead and Input.is_action_pressed("goto"):
+	elif not place_mode and not click_block and not hero.dead and Input.is_action_pressed("goto"):
 		goto_t -= delta
 		if Input.is_action_just_pressed("goto") or goto_t <= 0.0:
 			# click (or hold) to walk there; clicking a supply spot walks to it; searching is always E
@@ -3101,6 +3144,8 @@ func _draw_down(vp: Vector2) -> void:
 # what stands along the bottom of the screen right now: quick bar, corner hints, and the build row or a cache's box
 func _bars(vp: Vector2) -> Array:
 	var out := [Rect2(vp.x / 2.0 - 98, vp.y - 30, 196, 30), Rect2(vp.x - 135, vp.y - 24, 135, 24)]
+	if update_new and update_check:
+		out.append(Rect2(vp.x - 135, vp.y - 40, 135, 16))
 	if place_mode:
 		out.append(Rect2(vp.x / 2.0 - 160, vp.y - 76, 320, 46))
 	if peek_r.has_area():
@@ -3659,8 +3704,6 @@ func _panel_tick() -> void:
 			_folk_pick(pick)
 		else:
 			_bench_pick(pick)
-		if panel == "":
-			goto_t = 99.0  # a click that closes the box doesn't start a walk
 
 
 func _draw_panel(vp: Vector2) -> void:
@@ -3807,6 +3850,17 @@ func _free_spot(c: Vector2, vertical: bool):
 
 # building where the player points (mouse or right stick): Rook walks over and puts it up when he gets there
 var build_order = null  # {c, v, stand, kind} or null
+
+
+# whatever Rook does, other than walking or running, closes build mode
+const BUILD_ENDS := ["fire", "melee", "reload", "interact", "heal", "crouch", "crawl", "stance_pad", "flashlight", "next_weapon", "inventory", "inventory_home"]
+
+
+func _cancel_build() -> void:
+	place_mode = false
+	if build_order != null:  # he was on his way to put one up
+		build_order = null
+		hero.goto_path.clear()
 
 
 func _order_build(m: Vector2) -> void:
@@ -4570,6 +4624,10 @@ func _draw_hud() -> void:
 	var ix := hp.x - _tw("Controls", 7) - 30 - _tw("Inventory", 7)
 	_key(Vector2(ix - 26, hp.y), "LB" if pad_active else "Tab")
 	_t(Vector2(ix, hp.y + 8), "Inventory", 7, C_MUTE)
+	if update_new and update_check and not game_over and not paused:
+		var ux := vp.x - 8 - _tw("Update available", 7)
+		_key(Vector2(ux - 26, vp.y - 36), "+" if pad_active else "Esc")
+		_t(Vector2(ux, vp.y - 28), "Update available", 7, C_AMBER)
 	if not game_over and not home and not inv_open and not paused:
 		_draw_hotbar(vp)
 	if not game_over and minimap_on and not inv_open and interior == null:
@@ -4929,7 +4987,7 @@ func _draw_build_row(vp: Vector2) -> void:
 		_t(r.position + Vector2(14, 10), BUILDS[id].name, 7, C_TEXT if open else C_MUTE)
 		_t(r.position + Vector2(14, 20), "%d scrap" % BUILDS[id].cost if open else "at %d points" % UNLOCK[id], 6, C_MUTE if not open else (C_AMBER if scrap >= BUILDS[id].cost else C_RED))
 		build_rows.append([r, id])
-	var s := "R-stick: aim   RT: build   RB: rotate   D-Right: next   B: close" if pad_active else "Click: build there   1 2 3: pick   B: rotate   Esc: close"
+	var s := "R-stick: aim   RT: build   RB: rotate   D-Right: next   B: close" if pad_active else "Click: build there   1 2 3: pick   B: rotate   Esc or any action: close"
 	var w := _tw(s, 7) + 16
 	var r2 := Rect2(floorf((vp.x - w) / 2), vp.y - 49, w, 14)
 	c.draw_style_box(_sb(C_PANEL, C_EDGE), r2)
@@ -5119,7 +5177,7 @@ func _draw_controls(vp: Vector2) -> void:
 				_t(r.position + Vector2(10, 14), "CHECK FOR UPDATES", 8, C_AMBER if sel else C_TEXT)
 				_t(r.position + Vector2(0, 14), "ON" if update_check else "OFF", 8, C_AMBER if update_check else C_MUTE, HORIZONTAL_ALIGNMENT_RIGHT, aw - 10)
 			set_rows.append(r)
-		_t(Vector2(o.x, o.y + 200), ["Music can be switched off.", "Sounds only go down, never off.", "Asks GitHub for the newest build when the game opens. Sends nothing about you or your saves.",
+		_t(Vector2(o.x, o.y + 200), ["Music can be switched off.", "Sounds only go down, never off.", "Asks GitHub for the newest build now and then. Sends nothing about you or your saves.",
 			("Uses a med at %d%% health or less. Meds a quest asks you to carry are left alone." % (auto_heal * 10)) if auto_heal > 0 else "Off. Pick a health level and Rook uses a med when he drops to it."][set_sel], 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
 		c.draw_rect(Rect2(o + Vector2(18, H - 24), Vector2(W - 36, 1)), C_EDGE)
 		var ax := o.x + 18
