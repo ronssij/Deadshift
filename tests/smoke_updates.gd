@@ -25,6 +25,11 @@ func _init() -> void:
 	for bad in ["", "not json", "[]", "{}", '{"tag_name": null}', '{"tag_name": 5}', '{"tag_name": "v3"}', '{"tag_name": "v1-beta"}', '{"message": "rate limit"}']:
 		check(not U.newer(bad, 1), "bad_reply " + bad)
 	check(U.this_build() == 0, "no_number_in_project")
+	# what tools/build.sh writes into a build: its number, then the version players see in Settings
+	check(U.number("1798353797\n1.6.0.1\n") == 1798353797, "number_from_stamp", str(U.number("1798353797\n1.6.0.1\n")))
+	check(U.number("") == 0, "no_stamp_no_number")
+	check(U.label("1798353797\n1.6.0.1\n") == "Version 1.6.0.1", "version_shown", U.label("1798353797\n1.6.0.1\n"))
+	check(U.label("") == "Version: dev", "project_run_says_dev", U.label(""))
 
 	# what the updater needs from the reply; anything odd gives nothing, and the download page is used instead
 	var sha := "ab".repeat(32)
@@ -43,6 +48,14 @@ func _init() -> void:
 	text = _release_text(head + "\n- Only one\n\n[Unreleased]: https://example.com\n")
 	check(U._notes(text) == ["Only one"] and not "example.com" in text, "notes_without_older_builds", text)
 	check(_release_text(head + tail) == "", "nothing_unreleased_is_an_error")
+	# the version counts itself from the changelog: something added or changed, or only fixes
+	var one := "## [v1-97] - 2026-12-25\n\n### Added\n\n- First\n"
+	check(_version(one) == "1.0.0", "first_release", _version(one))
+	check(_version(head + "\n### Fixed\n\n- A bug\n\n" + one) == "1.0.1", "only_fixes", _version(head + "\n### Fixed\n\n- A bug\n\n" + one))
+	check(_version(head + "\n### Added\n\n- New\n\n### Fixed\n\n- A bug\n" + tail + one) == "1.2.0", "features")
+	check(_version(head + "\n### Fixed\n\n- A bug\n" + tail + one) == "1.1.1", "fixes_after_a_feature")
+	check(_version(head + tail + one) == "1.1.0", "nothing_new_keeps_it")
+	check(_version(head + "\n### Changed\n\n- X\n" + tail + one, "2") == "2.0.0", "version_2_starts_over", _version(head + "\n### Changed\n\n- X\n" + tail + one, "2"))
 	for bad in [{"tag_name": "v1-99/../../evil"}, {"assets": []}, {"assets": null}, {"assets": [{"name": "deadshift-v1-99-mac.dmg", "size": 7, "digest": null}]}, {"assets": [{"name": "deadshift-v1-99-mac.dmg", "size": 7, "digest": "sha256:zz"}]}]:
 		check(U.release(JSON.stringify(ok.merged(bad, true))).is_empty(), "odd_release " + str(bad))
 	check(Updater.app_of("/Applications/Deadshift.app/Contents/MacOS/Deadshift") == "/Applications/Deadshift.app", "finds_its_app")
@@ -119,12 +132,20 @@ func _init() -> void:
 
 # what tools/release_notes.sh prints for this changelog, or "" when it refuses
 func _release_text(changelog: String) -> String:
+	return _tool("release_notes.sh", "v1-99", changelog)
+
+
+func _version(changelog: String, v := "1") -> String:
+	return _tool("version.sh", v, changelog).strip_edges()
+
+
+func _tool(script: String, arg: String, changelog: String) -> String:
 	var p := OS.get_temp_dir().path_join("deadshift-test-changelog.md")
 	var f := FileAccess.open(p, FileAccess.WRITE)
 	f.store_string(changelog)
 	f.close()
 	var out := []
-	var code := OS.execute("sh", [ProjectSettings.globalize_path("res://tools/release_notes.sh"), "v1-99", p], out)
+	var code := OS.execute("sh", [ProjectSettings.globalize_path("res://tools/" + script), arg, p], out)
 	DirAccess.remove_absolute(p)
 	return out[0] if code == 0 else ""
 

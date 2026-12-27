@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Open the bag at a cache to make room for its loot.
 - Empty guns reload by themselves. A swing breaks it off.
 - Hold N or D-Left near dusk to jump to nightfall.
+- Settings shows the version, to report a problem with.
 
 ### Changed
 

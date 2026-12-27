@@ -782,6 +782,7 @@ func _load_profile() -> void:
 
 # ---------- update alert: asks GitHub once per launch whether a newer build is out ----------
 const Updates := preload("res://scripts/updates.gd")
+var version := Updates.label(Updates.stamp())
 var update_check := true  # the Settings switch, kept in the profile
 var update_new := false  # a newer build is out
 var update_rel := {}  # its download, when this copy can update itself; {} sends the player to the download page
@@ -4982,6 +4983,7 @@ func _draw_controls(vp: Vector2) -> void:
 	c.draw_style_box(_sb(Color(0.07, 0.08, 0.09, 0.97), C_EDGE, 4), Rect2(o, Vector2(W, H)))
 	c.draw_rect(Rect2(o + Vector2(1, 1), Vector2(W - 2, 2)), C_AMBER)
 	_t(o + Vector2(18, 24), "SETTINGS", 14, C_TEXT)
+	_t(o + Vector2(18 + _tw("SETTINGS", 14) + 14, 24), version, 7, C_MUTE)  # what a player reports a problem with
 	# General | Controls tabs, top right
 	set_tabs.clear()
 	var tx := o.x + W - 18
