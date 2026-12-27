@@ -39,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # the version counts the commits since the last release
+          fetch-depth: 0  # the build looks up the last release's tag
 
       - name: Check there is something new to tell players
         run: ./tools/release_notes.sh v0-0 > /dev/null
