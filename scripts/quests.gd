@@ -9,6 +9,7 @@ const REACH := 40.0  # how close Rook must get to a place's supply spot to count
 
 # Each quest: a written backbone. {"pool": true} slots are filled from POOL at the quest's level.
 # "n" is a [min, max] range rolled when the quest starts.
+const RESCUE_KINDS := ["hospital", "school", "police", "grocery", "pharmacy", "fire", "mall"]  # where people may hide
 const QUESTS := [
 	{"id": "first_light", "name": "First light", "level": "easy", "tasks": [
 		{"type": "reach", "kinds": ["civic"]},
@@ -45,7 +46,7 @@ const QUESTS := [
 		{"pool": true},
 		{"type": "survive"}]},
 	{"id": "still_inside", "name": "Still inside", "level": "medium", "tasks": [
-		{"type": "enter", "kinds": ["hospital", "school", "police", "grocery", "pharmacy", "fire", "mall"]},
+		{"type": "enter", "kinds": RESCUE_KINDS},
 		{"type": "rescue"},
 		{"type": "escort"},
 		{"pool": true},
@@ -178,6 +179,7 @@ const POOL := [
 	{"type": "collect", "levels": ["easy", "medium"], "n": [6, 12]},
 	{"type": "build", "levels": ["medium", "hard"], "n": [2, 4]},
 	{"type": "reach_unseen", "levels": ["hard"]},
+	{"type": "enter", "levels": ["medium", "hard"], "kinds": RESCUE_KINDS, "then": ["rescue", "escort"]},  # one draw, three tasks
 ]
 
 const KIND_NAME := {"": "house", "civic": "city hall", "jail": "jail", "police": "police station", "fire": "fire station",
@@ -226,14 +228,19 @@ func start_next(world: Dictionary, rng: RandomNumberGenerator) -> void:
 		if not tpl.get("pool", false):
 			used.append(tpl.type)
 	var tasks: Array = []
+	var hideout: bool = RESCUE_KINDS.any(func(k): return not world.get("places", {}).get(k, []).is_empty())
 	for tpl in qd.tasks:
 		if tpl.get("pool", false):
-			var picks: Array = POOL.filter(func(p): return qd.level in p.levels and not p.type in used)
+			# a rescue comes once a quest at most, and only when the town has somewhere to hide
+			var can: Array = POOL.filter(func(p): return qd.level in p.levels and (not p.has("then") or (hideout and not p.type in used)))
+			var picks: Array = can.filter(func(p): return not p.type in used)
 			if picks.is_empty():
-				picks = POOL.filter(func(p): return qd.level in p.levels)
+				picks = can
 			var p: Dictionary = picks[rng.randi_range(0, picks.size() - 1)]
 			used.append(p.type)
 			tasks.append(roll_task(p, world, rng))
+			for more in p.get("then", []):
+				tasks.append(roll_task({"type": more}, world, rng))
 		else:
 			tasks.append(roll_task(tpl, world, rng))
 	cur = {"id": qd.id, "name": qd.name, "level": qd.level, "tasks": tasks, "step": 0, "prog": 0, "spoiled": false, "seen": []}
