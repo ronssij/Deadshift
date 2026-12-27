@@ -6,7 +6,7 @@ const D=window.__DS,CW=80,CH=64,AX=40,AY=42,WS=1.3,CS=0.75;
 const post=async(name,data)=>{const b=data instanceof HTMLCanvasElement?await new Promise(r=>data.toBlob(r)):new Blob([data]);const r=await fetch('/save/'+name,{method:'POST',body:b});if(!r.ok)throw name;};
 const mk=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c;};
 const meta={cell:[CW,CH],anchor:[AX,AY],chars:{}};
-for(const S of [D.HERO,...Object.values(D.ZS)]){const id=D.isHero(S)?'hero':S.id;meta.chars[id]={};
+for(const S of [D.HERO,...D.HERO_ARMOR,...Object.values(D.ZS)]){const id=S.id;meta.chars[id]={};
  for(const a of D.animsOf(S)){const n=D.nOf(S,a),c=mk(CW*n,CH*8),g=c.getContext('2d');
   for(let k=0;k<8;k++)for(let f=0;f<n;f++){const s=D.sprite(S,a,f,k,CS);g.drawImage(s.cv,f*CW+AX-s.ax,k*CH+AY-s.ay);}
   await post(`chars/${id}_${a}.png`,c);meta.chars[id][a]=n;}}

@@ -8,9 +8,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
-- Drop things from the bag to make room: R, right click, or X.
-- They wait in a sack on the ground until you pick them up.
-- Open the bag while a cache is open, to make room for its loot.
+- Riot armor: a rare police station find, twice the vest.
+- Upgrade the scrap vest at the workbench, up to 80 armor.
+- Drop things from the bag: R, right click, or X.
+- Dropped things wait in a sack until you pick them up.
+- Open the bag at a cache to make room for its loot.
+- Empty guns reload by themselves. A swing breaks it off.
+- Hold N or D-Left near dusk to jump to nightfall.
+- Settings shows the version, to report a problem with.
+
+### Changed
+
+- Armor takes the whole hit before health, and shows on Rook.
+- Jumping to night works only in the day's last 5 minutes.
 
 ## [v1-1798353797] - 2026-12-27
 

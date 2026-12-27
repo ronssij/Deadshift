@@ -331,8 +331,8 @@ const torn=(cl,sk,s)=>(x,y,z)=>{const r=r3(x*1.4,y*1.4,z*1.4,s);return r<.12?sk:
 const zFace=(sk,ey)=>(x,y,z)=>{if(x>1.9){if(Math.abs(Math.abs(y)-1.05)<.5&&z>-.1&&z<.7)return ey;if(Math.abs(y)<.9&&z<-1.1&&z>-1.8)return '#3a1414';if(z<-1.8&&Math.abs(y)<1.2&&r3(x*3,y*3,z*3,4)<.5)return '#6e1b1b';}if(r3(x*2,y*2,z*2,9)<.07)return dk(sk,.8);return sk;};
 
 function heroSpec(v={}){
-  const top=v.top||'#c9952f',tD=dk(top,.72);
-  return {id:'hero'+(v.id||''),col:{skin:'#d9a07a',pants:'#3a4656',boots:'#4a3322',belt:'#3a2a1c',top,sleeve:top,hand:v.gloves||'#d9a07a'},
+  const top=v.top||'#c9952f',tD=dk(top,.72),riot=v.armor=='riot';
+  return {id:'hero'+(v.id||''),col:{skin:'#d9a07a',pants:'#3a4656',boots:'#4a3322',belt:'#3a2a1c',top,sleeve:top,fore:riot?'#33465a':undefined,hand:v.gloves||'#d9a07a'},
     topFx:(x,y,z)=>{if(x>1.5&&Math.abs(y)<.3)return tD;if(z>2.7&&x>1&&Math.abs(y)<1)return '#e8e2d4';if(x>1.3&&Math.abs(Math.abs(y)-1.9)<.65&&z>-2.6&&z<-1.1)return tD;return top;},
     face:(x,y,z)=>{if(x>1.9){if(Math.abs(Math.abs(y)-1.05)<.42&&z>0&&z<.7)return '#2a1a14';if(Math.abs(Math.abs(y)-1.05)<.62&&z>=.85&&z<1.35)return '#3b2618';if(Math.abs(y)<.75&&z<-1.25&&z>-1.65)return '#8a4a3a';if(v.mask&&z<-.4)return '#a3362a';if(z<-.6&&r3(x*3,y*3,z*3,2)<.4)return '#a8735a';}return '#d9a07a';},
     head(up,hc){
@@ -348,10 +348,19 @@ function heroSpec(v={}){
       up.push(Cp([-3.3,-3.3,shz+1.1+(pk-1)*2],[-3.3,3.3,shz+1.1+(pk-1)*2],1.2,t=>Math.abs(t-.2)<.05||Math.abs(t-.8)<.05?'#3a2a1c':'#8a3e2e'));
       if(pk>1)up.push(Cy([-4.6,2.6,tz-3],1.2,2,'#8a8f92'));
       for(const sd of [1,-1])up.push(Cp([1.9,sd*2.0,shz+.3],[2.25,sd*1.8,tz-3.3],.32,'#4a3b28'),El([1.3,sd*2.75,hz+1.8],[.8,.7,.8],'#4a3b28'));
+      // what he wears over the jacket: bolted scrap plates, or a riot officer's chest and shoulder guards
+      if(v.armor=='vest'){
+        up.push(El([.25,0,tz-.1],[2.75,3.75,3.7],(x,y,z)=>z>2.5||z<-3?null:Math.abs(z+.2)<.35||(Math.abs(y)<.3&&x>0)?'#4c5053':r3(Math.floor(y/1.6),Math.floor(z/1.8),x>0?1:2,61)<.3?'#94562f':'#a6adb1'));
+        up.push(El([0,3.8,shz+.7],[1.8,1.6,1.3],'#8d9498'));
+      }
+      if(riot){
+        up.push(El([.3,0,tz],[2.9,3.9,4.0],(x,y,z)=>z>3?null:x>1.5&&Math.abs(y)<1.7&&z>.2&&z<1.9?'#d9d3b8':z>-1.6&&z<-1?'#1b232c':'#34475b'));
+        for(const sd of [1,-1])up.push(El([0,sd*3.9,shz+.7],[2.1,1.8,1.5],'#5d7690'));
+      }
       if(P.gun=='back')up.push(Cp([-2.4,-3.4,shz+1.8],[-1.6,3.2,hz+.5],.45,'#2a2e33'));
     }};
 }
-const HERO=heroSpec();
+const HERO=heroSpec(),HERO_ARMOR=[heroSpec({id:'_vest',armor:'vest'}),heroSpec({id:'_riot',armor:'riot'})];
 const ZS={
   walker:{name:'Walker',line:'The common dead. Slow, arms out, arrives in crowds. Most of every night wave.',stats:[1,2,2],reach:1,lean0:.18,
     col:{skin:'#9aa886',pants:'#3f4a5c',boots:'#2f2a26',top:'#a49d90',sleeve:'#a49d90',fore:'#9aa886'},topFx:torn('#a49d90','#9aa886',1),face:zFace('#9aa886','#f1edc4'),
@@ -762,7 +771,7 @@ const heroDir={a:'idle',k:-1},zDir={a:'idle',k:-1};let zSel='walker';
 function zoneInfo(){const Z=ZS[zSel];$('zLine').textContent=Z.line;$('zStats').innerHTML=['Speed','Toughness','Threat'].map((l,i)=>`<span>${l}</span><span class="bar"><i style="width:${Z.stats[i]*20}%"></i></span>`).join('');}
 function initSheets(){
   sheet(HERO,{big:'heroBig',now:'heroNow',dirs:'heroDirs',anims:'heroAnims',snd:'heroSnd'},heroDir);
-  const V=[['Cap',{}],['Hood',{id:'h',hood:'#4a5a3a',top:'#55613f'}],['Bandana',{id:'b',mask:1}],['Wide hat',{id:'w',hat:1,top:'#8a6a44'}],['Heavy pack',{id:'p',pack:1.35}],['Leather',{id:'l',top:'#4a3228',gloves:'#2a2422'}]];
+  const V=[['Cap',{}],['Hood',{id:'h',hood:'#4a5a3a',top:'#55613f'}],['Bandana',{id:'b',mask:1}],['Wide hat',{id:'w',hat:1,top:'#8a6a44'}],['Heavy pack',{id:'p',pack:1.35}],['Leather',{id:'l',top:'#4a3228',gloves:'#2a2422'}],['Scrap vest',{id:'_vest',armor:'vest'}],['Riot armor',{id:'_riot',armor:'riot'}]];
   $('heroVars').innerHTML='';
   for(const [n,o] of V){const f=document.createElement('figure');f.appendChild(frameCanvas(sprite(heroSpec(o),'idle',0,0,2),1.4));f.append(n);$('heroVars').appendChild(f);}
   $('zTabs').innerHTML=Object.values(ZS).map(z=>`<button type="button" data-z="${z.id}" aria-pressed="${z.id==zSel}">${z.name}</button>`).join('');
@@ -1394,7 +1403,7 @@ function weather(P,s){return P.map(p=>{if(p.e||p.t=='c'||p.c==null)return p;cons
     if(vn(h/9,zz/9+s,76)>.8)return '#7a4a2a';
     return c;};return q;});}
 for(let i=0;i<GOBJ.length;i++){const o=GOBJ[i];if(o.lamp||o.lampS||o.tl||o.fire)continue;o.P=weather(o.P,i*.37);}
-window.__DS={sack,jersey,steel,spikes,floodRig,swapXY,GOBJ,gAtGame,MAP,render,build,sprite,OBJ,HERO,ZS,HANIM,ZANIM,gAt,rgb,pbox,isHero,animsOf,nOf,bicycle,BIKE_COL,DROT};
+window.__DS={sack,HERO_ARMOR,jersey,steel,spikes,floodRig,swapXY,GOBJ,gAtGame,MAP,render,build,sprite,OBJ,HERO,ZS,HANIM,ZANIM,gAt,rgb,pbox,isHero,animsOf,nOf,bicycle,BIKE_COL,DROT};
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
 }
 </script>

@@ -16,9 +16,16 @@ STAMP=$(date +%s)
 DIR="build/Build v$VERSION"
 NAME="deadshift-v$VERSION-$STAMP"
 mkdir -p "$DIR"
-# the game compares this number with the latest GitHub release (scripts/updates.gd); only builds carry it
+# the version players see in Settings: what the changelog adds up to, then the commits since the last release
+git fetch -q --tags origin || echo "Offline: counting from the releases this copy knows."
+last=$(git tag -l "v$VERSION-*" | sort | tail -1)
+[ -z "$last" ] || grep -q "^## \[$last\]" CHANGELOG.md || { echo "CHANGELOG.md has no section for $last: move its lines out of [Unreleased] first." >&2; exit 1; }
+SHORT="$(./tools/version.sh $VERSION).$(git rev-list --count "${last:+$last..}HEAD")"
+echo "Deadshift $SHORT, build $STAMP"
+[ -z "$GITHUB_ENV" ] || echo "SHORT=$SHORT" >> "$GITHUB_ENV"  # for the release's title
+# the game compares the number with the latest GitHub release and shows the version (scripts/updates.gd); only builds carry these
 trap 'rm -f build_number.txt' EXIT
-echo "$STAMP" > build_number.txt
+printf '%s\n%s\n' "$STAMP" "$SHORT" > build_number.txt
 "$GODOT" --headless --export-release "macOS" "$DIR/$NAME-mac.zip"
 ./tools/make_dmg.sh "$DIR/$NAME-mac.zip"
 # Windows: export the .exe into a temp folder, then zip it

@@ -15,6 +15,7 @@ var anim_t := 0.0
 var anim_fps := 8.0
 var anim_loop := true
 var anim_step := 0.0
+var sheet_id := ""  # whose sheets these are
 var sheets := {}
 var counts := {}
 var spr: Sprite2D
@@ -25,9 +26,7 @@ func setup_sprite(id: String) -> void:
 	spr = Sprite2D.new()
 	add_child(spr)
 	var m: Dictionary = main.char_meta
-	for a in m.chars[id]:
-		sheets[a] = main.tex("res://assets/chars/%s_%s.png" % [id, a])
-		counts[a] = int(m.chars[id][a])
+	_load_sheets(id)
 	spr.offset = Vector2(m.cell[0] / 2.0 - m.anchor[0], m.cell[1] / 2.0 - m.anchor[1])
 	ghost = Sprite2D.new()
 	ghost.offset = spr.offset
@@ -35,6 +34,22 @@ func setup_sprite(id: String) -> void:
 	ghost.material = main.ghost_material(id == "hero")
 	main.ghost_layer.add_child(ghost)
 	play("idle", 6)
+
+
+func _load_sheets(id: String) -> void:
+	sheet_id = id
+	for a in main.char_meta.chars[id]:
+		sheets[a] = main.tex("res://assets/chars/%s_%s.png" % [id, a])
+		counts[a] = int(main.char_meta.chars[id][a])
+
+
+# the same body in other clothes: same animations and frames, other pictures
+func wear(id: String) -> void:
+	if id == sheet_id:
+		return
+	_load_sheets(id)
+	spr.texture = sheets[anim]
+	ghost.texture = spr.texture
 
 
 func play(a: String, fps := 8.0, loop := true, step := 0.0) -> void:

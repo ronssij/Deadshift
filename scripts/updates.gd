@@ -6,8 +6,22 @@ const PAGE := "https://github.com/ronssij/Deadshift/releases/latest"  # always t
 const STAMP := "res://build_number.txt"  # written by tools/build.sh; missing when the game runs from the project
 
 
+static func stamp() -> String:
+	return FileAccess.get_file_as_string(STAMP) if FileAccess.file_exists(STAMP) else ""
+
+
 static func this_build() -> int:
-	return FileAccess.get_file_as_string(STAMP).strip_edges().to_int() if FileAccess.file_exists(STAMP) else 0
+	return number(stamp())
+
+
+# the stamp's first line: the build's timestamp, 0 for none
+static func number(text: String) -> int:
+	return text.get_slice("\n", 0).to_int()
+
+
+# the stamp's second line: the version in the release's title
+static func label(text: String) -> String:
+	return "Version: dev" if text == "" else "Version " + text.get_slice("\n", 1)
 
 
 # body: GitHub's reply about the latest release; build: this copy's number, 0 when it has none (then never)
