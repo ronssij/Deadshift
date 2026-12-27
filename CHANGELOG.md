@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- Anything Rook does except walk or run now cancels building.
+
+### Fixed
+
+- Clicking to move takes Rook straight there, on foot or bike.
+
 ## [v1-1798383889] - 2026-12-27
 
 ### Changed

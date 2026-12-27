@@ -155,6 +155,34 @@ func _init() -> void:
 	await press("build_alt")
 	check(m.place_mode, "dpad_right_opens")
 
+	# ---- anything Rook does closes build mode, and a barricade he was on his way to put up is dropped
+	m.pad_active = false
+	for act in ["fire", "melee", "reload", "interact", "heal", "crouch", "crawl", "stance_pad", "flashlight", "next_weapon", "inventory"]:
+		m.place_mode = true
+		m.build_order = {"c": h.wpos + Vector2(300, 0), "v": false, "stand": h.wpos + Vector2(300, 8), "kind": "wood"}
+		h.goto_path = PackedVector2Array([h.wpos + Vector2(300, 8)])
+		await press(act)
+		check(not m.place_mode and m.build_order == null and h.goto_path.is_empty(), "%s_closes_build_mode" % act, [m.place_mode, m.build_order])
+		m.inv_open = false
+		m.panel = ""
+		h.stance = 0
+		h.action = ""
+		h.riding = null
+	h.equip("pistol")
+	h.light_on = false
+	for act in ["run", "up", "left", "minimap", "rotate"]:
+		m.place_mode = true
+		await press(act)
+		check(m.place_mode, "%s_keeps_build_mode" % act)
+	m.place_vertical = false
+	m.minimap_on = true
+	m.pad_active = true
+	await press("fire")
+	check(m.place_mode, "pad_trigger_still_builds")
+	m.pad_active = false
+	m.build_order = null
+	h.goto_path.clear()
+
 	# ---- steel barricades
 	m.quests.points = 100
 	var cur: Dictionary = m.quests.cur

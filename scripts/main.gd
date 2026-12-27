@@ -2313,7 +2313,7 @@ func _process(delta: float) -> void:
 		pause_confirm = false
 	elif Input.is_action_just_pressed("back") and (show_help or inv_open or paused or panel != "" or place_mode):
 		# controller B works like Esc: closes the Controls page, the inventory, the pause screen, or build mode
-		place_mode = false
+		_cancel_build()
 		if not show_help and not inv_open:
 			panel = ""
 		show_help = false
@@ -2378,6 +2378,8 @@ func _process(delta: float) -> void:
 								_set_auto_heal(level)
 							else:
 								_set_sound(level)
+	if place_mode and not paused and not show_help and panel == "" and BUILD_ENDS.any(func(a): return Input.is_action_just_pressed(a) and not (a == "fire" and pad_active)):
+		_cancel_build()  # and Rook does what was asked (on a controller RT puts the thing up instead)
 	if (Input.is_action_just_pressed("inventory") or Input.is_action_just_pressed("inventory_home")) and not game_over and not show_help and not paused and not quest_fail and panel in ["", "loot"]:
 		inv_open = not inv_open
 		inv_sel = ["pistol", "shotgun", "bat"].find(hero.weapon)
@@ -2415,7 +2417,7 @@ func _process(delta: float) -> void:
 		elif panel != "":
 			panel = ""
 		elif place_mode and not paused:
-			place_mode = false
+			_cancel_build()
 		else:
 			paused = not paused
 			pause_confirm = false
@@ -3822,6 +3824,17 @@ func _free_spot(c: Vector2, vertical: bool):
 var build_order = null  # {c, v, stand, kind} or null
 
 
+# whatever Rook does, other than walking or running, closes build mode
+const BUILD_ENDS := ["fire", "melee", "reload", "interact", "heal", "crouch", "crawl", "stance_pad", "flashlight", "next_weapon", "inventory", "inventory_home"]
+
+
+func _cancel_build() -> void:
+	place_mode = false
+	if build_order != null:  # he was on his way to put one up
+		build_order = null
+		hero.goto_path.clear()
+
+
 func _order_build(m: Vector2) -> void:
 	var found = _free_spot(_place_center(m), place_vertical)
 	if found == null:
@@ -4942,7 +4955,7 @@ func _draw_build_row(vp: Vector2) -> void:
 		_t(r.position + Vector2(14, 10), BUILDS[id].name, 7, C_TEXT if open else C_MUTE)
 		_t(r.position + Vector2(14, 20), "%d scrap" % BUILDS[id].cost if open else "at %d points" % UNLOCK[id], 6, C_MUTE if not open else (C_AMBER if scrap >= BUILDS[id].cost else C_RED))
 		build_rows.append([r, id])
-	var s := "R-stick: aim   RT: build   RB: rotate   D-Right: next   B: close" if pad_active else "Click: build there   1 2 3: pick   B: rotate   Esc: close"
+	var s := "R-stick: aim   RT: build   RB: rotate   D-Right: next   B: close" if pad_active else "Click: build there   1 2 3: pick   B: rotate   Esc or any action: close"
 	var w := _tw(s, 7) + 16
 	var r2 := Rect2(floorf((vp.x - w) / 2), vp.y - 49, w, 14)
 	c.draw_style_box(_sb(C_PANEL, C_EDGE), r2)
