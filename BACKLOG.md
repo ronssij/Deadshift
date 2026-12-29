@@ -1,6 +1,6 @@
 # Backlog
 
-Features that are built or started but switched off, and ideas for later.
+What is switched off, designed but not built, or still an idea. Quest ideas are in [docs/QUESTS-BACKLOG.md](docs/QUESTS-BACKLOG.md); what has been released is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Fog of war (switched off)
 
@@ -18,11 +18,23 @@ Bikes can already be ridden (get on / off with E or A). Next: the same for a mot
 - Car: fastest, can run over walkers, very loud, takes damage, needs fuel and maybe a battery or keys.
 - Reuse the bike pieces: a riding pose drawn together with the vehicle in `lookdev/index.html`, an 8-direction parked sheet, and `mount` / `dismount` in `scripts/main.gd`.
 
-## Going inside the mall and stores (not started)
+## Finding more people (designed, not built)
 
-Rook can walk into the mall and the shops instead of only looting at the front door.
+Step 2 of [Survivors at the base](docs/superpowers/specs/2026-12-27-base-survivors-design.md). Step 1, living and working at the base, is in the game.
 
-- Interiors: aisles, shelves, checkout counters, back rooms. Dark inside, so the flashlight matters (and gives Rook away).
-- More and better loot inside, but zombies trapped indoors and tight spaces to fight in.
-- Entering: walk through a door; the roof and the walls facing the camera fade out, or the view switches to a separate interior scene.
-- The large mall gets several shops off one hall; small stores are a single room.
+- **At the gate:** from day 2, with a free bed, a 35% chance at dusk that someone waits outside.
+- **Hiding in buildings:** a 6% chance on going in, once a day at most and only with a free bed.
+
+## Ideas (not designed yet)
+
+- **New weapons:** fire axe, machete, molotov.
+- **The unburied rise:** a body left too long comes back as a zombie.
+- **An ending**, then an endless mode.
+- **A guide for the first day.**
+- **Night music.**
+- **An Android version:** two people asked for it under the Facebook post.
+- **Release:** an Apple Developer membership so macOS stops warning about the game, an itch.io page, and Steam.
+
+## Done
+
+- **Going inside the mall and stores:** in the game since the first public build, together with the hospital, police stations, schools, the jail and more.
