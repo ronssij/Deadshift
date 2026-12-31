@@ -56,6 +56,17 @@ How the game plays, system by system. The numbers behind each rule are in the ta
 - **Healing.** Using meds restores some health, if he has any and isn't at full health.
 - **Getting hurt.** Each zombie hit costs health by the zombie's type. At zero, Rook dies and the run ends.
 
+### Touch controls
+
+- The first finger on the screen shows a stick and buttons; on a phone they are there from the start. A key, the mouse or a controller hides them, and the next touch brings them back. They press the same actions as the keys and count as a controller for aiming, so all numbers in this document hold (`touch.gd`).
+- **Stick:** appears where the thumb lands in the left 45% of the screen (30% while building). Pushed 38 units or more (`STICK_R`), Rook runs. **Duck:** tap crouches, hold for 0.4 seconds crawls.
+- **Attack:** hold to use the weapon in hand; Rook aims at the nearest zombie by himself. Dragging more than 40 units off it and letting go picks the next zombie that way, up to 240 away.
+- **Use** only shows where something can be used and says what: Search, Enter, Ride, Get off, Talk, Help, Bury or Bench.
+- **Building:** dragging a finger moves the outline; Place, Turn and Done take the place of the fight buttons. Tapping the ground does nothing otherwise.
+- **Bag:** a tap only picks an item; Use and Drop do the rest. The minimap hides and shows with a tap, holding the clock jumps to nightfall, two fingers zoom.
+- **On a phone:** switching to another app pauses and saves, the Back button works like Esc, and the game doesn't look for updates (a store does that).
+- Every button is at least 36 of the screen's 360 units. To try it on a computer, with the mouse as the finger: `DEADSHIFT_TOUCH=1 godot --path .`
+
 ### People at the base
 
 - Somebody Rook rescues and brings home takes a free bed and stays, with a name and a look of their own. Without a free bed they rest until dawn and move on. The base starts with one bed; two more are made at the workbench.

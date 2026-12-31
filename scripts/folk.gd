@@ -154,7 +154,7 @@ func tick(delta: float) -> void:
 				p.help_t = 0.0
 				p.down_t -= delta
 				if p.down_t <= 0.0:
-					die(p, "%s is dead. Hold %s next to them to bury them." % [p.who, "A" if main.pad_active else "E"])
+					die(p, "%s is dead. Hold %s next to them to bury them." % [p.who, main.by_device("Bury", "A", "E")])
 					continue
 		elif p.job == "scavenger" and not p.guest and not main.is_night:
 			if p.state == "home" and p.trip != main.day and main.phase_t >= LEAVE_AT and main.phase_t < main.DAY_LEN / 2.0:
@@ -172,7 +172,7 @@ func went_down(p) -> void:
 	p.down_t = DOWN_LEN
 	p.help_t = 0.0
 	forget(p)
-	main.show_msg("%s is down! %d seconds: hold %s next to them. It takes one meds." % [p.who, int(DOWN_LEN), "A" if main.pad_active else "E"])
+	main.show_msg("%s is down! %d seconds: hold %s next to them. It takes one meds." % [p.who, int(DOWN_LEN), main.by_device("Help", "A", "E")])
 	main.sfx("hit", p.wpos, 2.0, 0.7)
 
 

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Touch controls: a stick and buttons on touch screens.
+
 ## [v1-1798386007] - 2026-12-27
 
 ### Added

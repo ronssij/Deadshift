@@ -57,7 +57,7 @@ var inv_open := false
 var panel := ""  # an open choice box: "bench" (the workbench), "loot" or "folk" (somebody at the base); the world stands still behind it
 var pad_active := false
 var inv_sel := 0  # focused card in the inventory: pistol, shotgun, bat, meds
-var help_tab := -1  # -1: follow the last device used; 0 keyboard & mouse; 1 controller
+var help_tab := -1  # -1: follow the last device used; 0 keyboard & mouse; 1 controller; 2 touch
 var help_tabs: Array = []
 var searches_done := 0
 var inv_cards: Array = []
@@ -69,6 +69,7 @@ const LOCK_RANGE := 70.0  # how close a zombie must be before Rook turns to it b
 var lock_target = null  # zombie Rook auto-faces while selected
 var lock_manual := false  # target picked with a right-stick flick: keep it until it dies or gets away
 var pad_seen := false
+var touch := preload("res://scripts/touch.gd").new()  # fingers on the screen: stick and buttons
 
 var ZombieScript := preload("res://scripts/zombie.gd")
 var HeroScript := preload("res://scripts/hero.gd")
@@ -213,6 +214,8 @@ func _ready() -> void:
 	add_child(cam)
 
 	_build_hud()
+	touch.setup(self)
+	get_tree().quit_on_go_back = false  # the phone's Back button works like Esc instead
 	for i in 8:
 		spawn_zombie(_spawn_point_day(), "walker")
 	show_msg("Day 1. Scavenge the town, then get back to the base before dark.")
@@ -806,7 +809,7 @@ const UPDATE_EVERY := 30 * 60 * 1000  # ms between questions; GitHub allows 60 a
 
 # last: when it last asked, -1 for never
 func _update_due(now: int, last: int) -> bool:
-	return update_check and not update_new and (last < 0 or now - last >= UPDATE_EVERY)
+	return not OS.has_feature("mobile") and update_check and not update_new and (last < 0 or now - last >= UPDATE_EVERY)
 
 
 func _check_update() -> void:
@@ -918,7 +921,7 @@ func _pause_tick() -> void:
 		pause_sel = (pause_sel + 1) % items.size()
 	if Input.is_action_just_pressed("nav_up") or (pause_confirm and Input.is_action_just_pressed("nav_left")):
 		pause_sel = (pause_sel - 1 + items.size()) % items.size()
-	var m: Vector2 = hud.ctl.get_local_mouse_position()
+	var m: Vector2 = pointer()
 	var pick := ""
 	for r in pause_rows:
 		if r[0].has_point(m) and Time.get_ticks_msec() - mouse_move_ms < 100:
@@ -1045,7 +1048,7 @@ func _draw_pause(vp: Vector2) -> void:
 		pause_rows.append([r, it])
 	if pause_note != "" and Time.get_ticks_msec() - pause_note_ms < 2500:
 		_t(Vector2(0, y + 10), pause_note, 7, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
-	_t(Vector2(0, vp.y - 14), ("D-pad move   A select   + / B resume" if pad_active else "Arrows / mouse move   Enter / click select   Esc resume"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+	_t(Vector2(0, vp.y - 14), by_device("", "D-pad move   A select   + / B resume", "Arrows / mouse move   Enter / click select   Esc resume"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 
 
 func _home_items() -> Array:
@@ -1083,7 +1086,7 @@ func _home_tick() -> void:
 			home_sel = (home_sel + 1) % items.size()
 		if Input.is_action_just_pressed("nav_up"):
 			home_sel = (home_sel - 1 + items.size()) % items.size()
-	var m: Vector2 = hud.ctl.get_local_mouse_position()
+	var m: Vector2 = pointer()
 	var pick := ""
 	for r in home_rows:
 		if r[0].has_point(m) and Time.get_ticks_msec() - mouse_move_ms < 100:
@@ -1214,7 +1217,7 @@ func _kb_tick() -> void:
 	if Input.is_action_just_pressed("nav_left"):
 		kb_sel.x -= 1
 	kb_sel.x = posmod(kb_sel.x, width.call(kb_sel.y)) if Input.is_action_just_pressed("nav_left") or Input.is_action_just_pressed("nav_right") else mini(kb_sel.x, width.call(kb_sel.y) - 1)
-	var m: Vector2 = hud.ctl.get_local_mouse_position()
+	var m: Vector2 = pointer()
 	if Input.is_action_just_pressed("goto"):
 		for r in kb_rows:
 			if r[0].has_point(m):
@@ -1268,7 +1271,7 @@ func _draw_kb(vp: Vector2, y: float) -> void:
 			else:
 				_t(b.position + Vector2(0, 12), lab, 8, kc, HORIZONTAL_ALIGNMENT_CENTER, b.size.x)
 			kb_rows.append([b, keys[ci]])
-	_t(Vector2(0, r.end.y + 10), "D-pad move   A type   + done   B back", 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+	_t(Vector2(0, r.end.y + 10), "" if touch.on else "D-pad move   A type   + done   B back", 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 
 
 func _name_input(e: InputEvent) -> void:
@@ -1514,7 +1517,7 @@ func _draw_intro(vp: Vector2) -> void:
 		_draw_loading(vp, t - LOAD_FROM)
 	if t >= PRESS_AT and t < LOGO_FROM:
 		if int(Time.get_ticks_msec() / 500) % 2 == 0:
-			_t(Vector2(0, _load_bar(vp).position.y - 10), "PRESS  A  TO  START" if pad_active else "PRESS  ENTER  TO  START", 8, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+			_t(Vector2(0, _load_bar(vp).position.y - 10), by_device("TAP  TO  START", "PRESS  A  TO  START", "PRESS  ENTER  TO  START"), 8, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 	if t >= LOGO_FROM:
 		# the logo flickers on at double size in a soft warm glow, then shrinks up to its home-page spot
 		var lt := t - LOGO_FROM
@@ -1547,7 +1550,7 @@ func _draw_intro(vp: Vector2) -> void:
 		if rise >= 1.0:
 			_draw_beta(p, a)
 	if t > 0.8 and (t < PRESS_AT or t >= LOGO_FROM):
-		_t(Vector2(0, vp.y - 8), "A / Enter skip" if pad_active else "Enter / click skip", 6, Color(C_MUTE, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, vp.x - 8)
+		_t(Vector2(0, vp.y - 8), by_device("Tap to skip", "A / Enter skip", "Enter / click skip"), 6, Color(C_MUTE, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, vp.x - 8)
 
 
 # the update screen, in the home page's middle
@@ -1605,8 +1608,8 @@ func _draw_update(vp: Vector2, y: float, items: Array) -> void:
 		_t(b.position + Vector2(0, 15), {"upd_go": "UPDATE NOW", "upd_no": {"offer": "LATER", "get": "CANCEL", "fail": "BACK"}.get(updater.state, ""), "upd_wait": "PLEASE WAIT",
 			"upd_restart": "RESTART TO FINISH", "upd_page": "OPEN THE PAGE"}[items[i]], 8, C_TEXT if s2 else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, bw)
 		home_rows.append([b, items[i]])
-	var back := ("   B back" if pad_active else "   Esc back") if "upd_no" in items else ""
-	_t(Vector2(0, vp.y - 14), ("D-pad move   A select" if pad_active else "Arrows / mouse move   Enter / click select") + back, 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+	var back := by_device("", "   B back", "   Esc back") if "upd_no" in items else ""
+	_t(Vector2(0, vp.y - 14), by_device("", "D-pad move   A select", "Arrows / mouse move   Enter / click select") + back, 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 
 
 func _draw_home(vp: Vector2) -> void:
@@ -1637,7 +1640,7 @@ func _draw_home(vp: Vector2) -> void:
 			c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if s2 else C_PANEL, (C_RED if i == 0 else C_AMBER) if s2 else C_EDGE, 3), b)
 			_t(b.position + Vector2(0, 15), ["YES, DELETE", "NO"][i], 8, C_TEXT if s2 else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, b.size.x)
 			home_rows.append([b, items[i]])
-		_t(Vector2(0, vp.y - 14), ("D-pad move   A select   B back" if pad_active else "Arrows / mouse move   Enter / click select   Esc back"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+		_t(Vector2(0, vp.y - 14), by_device("", "D-pad move   A select   B back", "Arrows / mouse move   Enter / click select   Esc back"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 		return
 	if home_new > 0:
 		# three cards side by side; what the level pays is the biggest thing on each
@@ -1673,7 +1676,7 @@ func _draw_home(vp: Vector2) -> void:
 		c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if bs else C_PANEL, C_AMBER if bs else C_EDGE, 3), bb)
 		_t(bb.position + Vector2(0, 12), "BACK", 8, C_TEXT if bs else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, bb.size.x)
 		home_rows.append([bb, items[3]])
-		_t(Vector2(0, vp.y - 14), ("D-pad move   A select   B back" if pad_active else "Arrows / mouse move   Enter / click select   Esc back"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+		_t(Vector2(0, vp.y - 14), by_device("", "D-pad move   A select   B back", "Arrows / mouse move   Enter / click select   Esc back"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 		return
 	W = MENU_W
 	for i in items.size():
@@ -1720,11 +1723,18 @@ func _draw_home(vp: Vector2) -> void:
 		c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.5))
 		_draw_kb(vp, vp.y * 0.24 + 42)
 		return
-	_t(Vector2(0, vp.y - 14), ("D-pad move   A select   X delete slot" if pad_active else "Arrows / mouse move   Enter / click select   Delete: delete slot"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+	_t(Vector2(0, vp.y - 14), by_device("", "D-pad move   A select   X delete slot", "Arrows / mouse move   Enter / click select   Delete: delete slot"), 6, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		save_game()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		touch.back()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT and touch.on:
+		touch.release_all()
+	elif what == NOTIFICATION_APPLICATION_PAUSED and hero != null and not home and not game_over:
+		paused = true  # the phone switched to another app, and may close this one without asking
 		save_game()
 
 
@@ -2068,7 +2078,7 @@ func enter(d: Dictionary) -> void:
 	fade = 1.0
 	sfx("click", hero.wpos, -4.0, 0.6)
 	var name: String = Quests.kind_name(d.kind)
-	show_msg("Inside the %s. It's dark in here: %s for the flashlight, but the beam wakes the dead." % [name, "D-Up" if pad_active else "Q"] if not light_ok or not hero.light_on else "Inside the %s. Keep the beam off the sleepers." % name)
+	show_msg("Inside the %s. It's dark in here: %s for the flashlight, but the beam wakes the dead." % [name, by_device("Light", "D-Up", "Q")] if not light_ok or not hero.light_on else "Inside the %s. Keep the beam off the sleepers." % name)
 	_quest_event("enter", {"pos": d.pos})
 
 
@@ -2306,12 +2316,13 @@ func _update_lights() -> void:
 # ---------- game loop ----------
 
 func _process(delta: float) -> void:
+	touch.tick(delta)
 	# mouse crosshair only while the mouse is in use (always on menus so they can be clicked)
 	var menu := home or show_help or inv_open or panel != "" or paused or game_over or quest_fail
 	var want := Input.MOUSE_MODE_VISIBLE if menu or (not pad_active and Time.get_ticks_msec() - mouse_move_ms < AIM_SHOW_MS) else Input.MOUSE_MODE_HIDDEN
 	if Input.mouse_mode != want:
 		Input.mouse_mode = want
-	click_block = (click_block or menu) and Input.is_action_pressed("goto")
+	click_block = (click_block or menu or touch.on) and Input.is_action_pressed("goto")
 	if home:
 		hud.msg.visible = false
 		if intro:
@@ -2329,7 +2340,7 @@ func _process(delta: float) -> void:
 		paused = false
 		time += delta
 		var ready := Time.get_ticks_msec() - over_ms > 900
-		var click := Input.is_action_just_pressed("goto") and over_btn.has_point(hud.ctl.get_local_mouse_position())
+		var click := Input.is_action_just_pressed("goto") and over_btn.has_point(pointer())
 		if ready and (Input.is_action_just_pressed("restart") or Input.is_action_just_pressed("nav_ok") or click):
 			Engine.set_meta("ds_skip_home", true)
 			get_tree().reload_current_scene()
@@ -2379,9 +2390,9 @@ func _process(delta: float) -> void:
 			if Input.is_action_just_pressed("nav_ok") and set_sel == 0:
 				_set_music(music_level if music_level > 0 else 5, not music_on or music_level == 0)
 		elif d != 0:
-			help_tab = 1 - _ctl_tab()
+			help_tab = posmod(_ctl_tab() + d, 3)
 		if Input.is_action_just_pressed("goto"):
-			var m: Vector2 = hud.ctl.get_local_mouse_position()
+			var m: Vector2 = pointer()
 			for t in set_tabs:
 				if t.rect.has_point(m):
 					set_tab = t.i
@@ -2427,7 +2438,7 @@ func _process(delta: float) -> void:
 		if Input.is_action_just_pressed("nav_ok") and inv_sel < inv_cards.size():
 			_inv_use(inv_cards[inv_sel].id)
 		elif Input.is_action_just_pressed("reload"):
-			var at: Vector2 = hud.ctl.get_local_mouse_position()
+			var at: Vector2 = pointer()
 			for n in inv_cards.size():  # with the mouse: what it points at
 				if not pad_active and inv_cards[n].rect.has_point(at) and Time.get_ticks_msec() - mouse_move_ms < 3000:
 					inv_sel = n
@@ -2460,14 +2471,15 @@ func _process(delta: float) -> void:
 			else:
 				_equip(["pistol", "shotgun", "bat"][i])
 	if inv_open and Input.is_action_just_pressed("goto"):
-		var m: Vector2 = hud.ctl.get_local_mouse_position()
+		var m: Vector2 = pointer()
 		for n in inv_cards.size():
 			if inv_cards[n].rect.has_point(m):
 				inv_sel = n
-				_inv_use(inv_cards[n].id)
+				if not touch.on:  # a finger only picks it; the Use and Drop buttons do the rest
+					_inv_use(inv_cards[n].id)
 	elif inv_open and not pad_active and Input.is_action_just_pressed("fire"):  # right click
 		for n in inv_cards.size():
-			if inv_cards[n].rect.has_point(hud.ctl.get_local_mouse_position()):
+			if inv_cards[n].rect.has_point(pointer()):
 				inv_sel = n
 				_drop_slot(n - 3)
 	if paused and not show_help:
@@ -2513,7 +2525,7 @@ func _process(delta: float) -> void:
 	if place_mode and not click_block and (Input.is_action_just_pressed("goto") or (pad_active and Input.is_action_just_pressed("fire"))):
 		var on_row := false
 		for b in (build_rows if Input.is_action_just_pressed("goto") else []):
-			if b[0].has_point(hud.ctl.get_local_mouse_position()):
+			if b[0].has_point(pointer()):
 				_pick_build(b[1])
 				on_row = true
 		if not on_row:
@@ -2940,7 +2952,7 @@ func _quest_fail_tick() -> void:
 		quest_fail_sel = 1 - quest_fail_sel
 	if save_info == null:
 		quest_fail_sel = 1  # no save to go back to: only "Restart quest"
-	var m: Vector2 = hud.ctl.get_local_mouse_position()
+	var m: Vector2 = pointer()
 	for r in quest_fail_rows:
 		if r[0].has_point(m) and Time.get_ticks_msec() - mouse_move_ms < 100 and (r[1] == 1 or save_info != null):
 			quest_fail_sel = r[1]
@@ -3144,9 +3156,11 @@ func _draw_down(vp: Vector2) -> void:
 # what stands along the bottom of the screen right now: quick bar, corner hints, and the build row or a cache's box
 func _bars(vp: Vector2) -> Array:
 	var out := [Rect2(vp.x / 2.0 - 98, vp.y - 30, 196, 30), Rect2(vp.x - 135, vp.y - 24, 135, 24)]
-	if update_new and update_check:
+	if touch.on:
+		out = touch.spots(vp).values()
+	elif update_new and update_check:
 		out.append(Rect2(vp.x - 135, vp.y - 40, 135, 16))
-	if place_mode:
+	if place_mode and not touch.on:
 		out.append(Rect2(vp.x / 2.0 - 160, vp.y - 76, 320, 46))
 	if peek_r.has_area():
 		out.append(peek_r)
@@ -3182,7 +3196,7 @@ func _mini_box(vp: Vector2) -> Rect2:
 # the place in town under the cursor when it's on the minimap, else null
 func _minimap_pick() -> Variant:
 	var r := _mini_box(hud.ctl.size).grow(-4)
-	var m: Vector2 = hud.ctl.get_local_mouse_position()
+	var m: Vector2 = pointer()
 	if not minimap_on or interior != null or not r.has_point(m):
 		return null
 	var q := (m - r.position) / r.size * mini_src.size + mini_src.position
@@ -3445,7 +3459,7 @@ func _loot_pick(id: String) -> void:
 	fx.append({"type": "text", "pos": l.pos, "text": txt, "t": 0.0, "life": 2.0})
 	if it.ammo + it.scrap + it.meds + it.shells > 0 or _loot_fits("shotgun") + _loot_fits("riot") > 0:
 		if id == "all":
-			panel_note = "Bag full. %s opens it to make room." % ("LB" if pad_active else "Tab")
+			panel_note = "Bag full. %s opens it to make room." % by_device("Bag", "LB", "Tab")
 		return
 	panel = ""
 	if drops.has(l):
@@ -3675,7 +3689,7 @@ func _panel_tick() -> void:
 		elif Input.is_action_just_pressed("nav_right"):
 			tab = 1
 		for i in bench_tabs.size():
-			if Input.is_action_just_pressed("goto") and bench_tabs[i].has_point(hud.ctl.get_local_mouse_position()):
+			if Input.is_action_just_pressed("goto") and bench_tabs[i].has_point(pointer()):
 				tab = i
 		if tab != bench_tab:
 			bench_tab = tab
@@ -3686,7 +3700,7 @@ func _panel_tick() -> void:
 	var items := panel_items()
 	panel_sel = clampi(panel_sel, 0, items.size() - 1)
 	panel_sel = posmod(panel_sel + int(Input.is_action_just_pressed("nav_down")) - int(Input.is_action_just_pressed("nav_up")), items.size())
-	var m: Vector2 = hud.ctl.get_local_mouse_position()
+	var m: Vector2 = pointer()
 	var pick := ""
 	for i in panel_rows.size():
 		if panel_rows[i][0].has_point(m):
@@ -3746,7 +3760,7 @@ func _draw_panel(vp: Vector2) -> void:
 		if it.note != "":
 			_t(Vector2(tx, r.position.y + 28), it.note, 7, C_TEXT if sel else C_MUTE)
 		panel_rows.append([r, it.id])
-	_t(Vector2(o.x, y + 9), panel_note if panel_note != "" else ("A: pick   B: close" if pad_active else "E / click: pick   Esc: close") if panel == "folk" else (("A: pick   LB: open the bag   B: close" if pad_active else "E / click: pick   Tab: open the bag   Esc: close") if panel != "bench" else ("Left / right: tab   A: pick   B: close" if pad_active else "Left / right: tab   E / click: pick   Esc: close")), 6, C_AMBER if panel_note != "" else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
+	_t(Vector2(o.x, y + 9), panel_note if panel_note != "" else by_device("", "A: pick   B: close", "E / click: pick   Esc: close") if panel == "folk" else (by_device("", "A: pick   LB: open the bag   B: close", "E / click: pick   Tab: open the bag   Esc: close") if panel != "bench" else by_device("", "Left / right: tab   A: pick   B: close", "Left / right: tab   E / click: pick   Esc: close")), 6, C_AMBER if panel_note != "" else C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
 
 
 # how much noise a cache makes, from what's in it (0..1): scrap metal and a shotgun clank, loose rounds
@@ -4306,7 +4320,7 @@ func _update_hud() -> void:
 	if hud.msg.visible:
 		# in the gap between the stat panel and the clock, wrapped to fit it, under the building's name when inside
 		var x0 := 8.0 + 184.0 + 6.0
-		var x1: float = hud.ctl.size.x - 8.0 - 164.0 - 6.0
+		var x1: float = hud.ctl.size.x - 8.0 - 164.0 - 6.0 - (98.0 if touch.on else 0.0)
 		var w := minf(_tw(hud.msg.text, 11) + 18.0, x1 - x0)
 		hud.msg.size = Vector2(w, 0)
 		hud.msg.position = Vector2(floorf((x0 + x1 - w) / 2.0), 8.0 if interior == null else 26.0)
@@ -4360,6 +4374,16 @@ func _hbar(r: Rect2, k: float, c: Color) -> void:
 	hud.ctl.draw_rect(r, C_TRACK)
 	hud.ctl.draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(k, 0.0, 1.0), r.size.y)), c)
 	hud.ctl.draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(k, 0.0, 1.0), 1)), c.lightened(0.3))
+
+
+# where the finger or the mouse is on the HUD. A tap doesn't move the computer's own cursor, which is what Godot reports
+func pointer() -> Vector2:
+	return touch.at if touch.on else hud.ctl.get_local_mouse_position()
+
+
+# the words for the device in use: a finger, a controller, or keyboard and mouse
+func by_device(finger: String, pad: String, keys: String) -> String:
+	return finger if touch.on else (pad if pad_active else keys)
 
 
 func _key(p: Vector2, s: String) -> float:
@@ -4448,7 +4472,7 @@ func _draw_peek(vp: Vector2) -> void:
 	const GAP := 4.0
 	var W := maxf(164.0, slots.size() * (SW + GAP) - GAP + 20.0)
 	var H := 104.0
-	var r := Rect2(Vector2(floor((vp.x - W) / 2.0), vp.y - H - 30.0), Vector2(W, H))
+	var r := Rect2(Vector2(floor((vp.x - W) / 2.0), vp.y - H - (46.0 if touch.on else 30.0)), Vector2(W, H))
 	peek_r = r
 	# hard pixel drop shadow, then the panel
 	c.draw_rect(Rect2(r.position + Vector2(2, 2), r.size), Color(0, 0, 0, 0.55))
@@ -4485,11 +4509,12 @@ func _draw_peek(vp: Vector2) -> void:
 	c.draw_rect(b, Color(0.2, 0.14, 0.05))
 	c.draw_rect(Rect2(b.position, Vector2(b.size.x * clampf(hero.search_t / 1.5, 0, 1), b.size.y)), C_AMBER.darkened(0.25))
 	c.draw_rect(b, C_AMBER, false, 1.0)
-	var key := "A" if pad_active else "E"
-	var lbl := "LOOTING..." if hero.search_t > 0.0 else "HOLD TO LOOT"
-	var kw := maxf(12.0, _tw(key, 7) + 8.0)
+	var key := by_device("", "A", "E")
+	var lbl := "LOOTING..." if hero.search_t > 0.0 else by_device("HOLD SEARCH TO LOOT", "HOLD TO LOOT", "HOLD TO LOOT")
+	var kw := maxf(12.0, _tw(key, 7) + 8.0) if key != "" else -5.0
 	var x0 := b.position.x + (b.size.x - kw - 5 - _tw(lbl, 7)) / 2.0
-	_key(Vector2(x0, b.position.y + 2), key)
+	if key != "":
+		_key(Vector2(x0, b.position.y + 2), key)
 	_t(Vector2(x0 + kw + 5, b.position.y + 11), lbl, 7, C_TEXT if hero.search_t > 0.0 else C_AMBER)
 
 
@@ -4527,7 +4552,7 @@ func _draw_use_prompt() -> void:
 	if u == null:
 		return
 	var c: Control = hud.ctl
-	var key: String = ("A" if pad_active else "E") if u[1] else ""
+	var key := by_device("", "A", "E") if u[1] else ""
 	var kw := maxf(12.0, _tw(key, 7) + 8.0) + 5.0 if key != "" else 0.0
 	var w := kw + _tw(u[0], 8) + 14.0
 	var sp: Vector2 = get_viewport().get_canvas_transform() * iso(hero.wpos)
@@ -4547,6 +4572,7 @@ func _draw_hud() -> void:
 		return
 	if show_help:
 		_draw_controls(vp)
+		touch.draw(vp)
 		return
 
 	_draw_peek(vp)
@@ -4603,7 +4629,7 @@ func _draw_hud() -> void:
 	if not is_night and left < 20.0:
 		_t(Vector2(x, y + 34), "GET TO THE BASE", 7, C_RED, HORIZONTAL_ALIGNMENT_RIGHT, 148)
 	elif not is_night and left <= SKIP_LEN and not place_mode:
-		var s := "Hold %s: nightfall" % ("D-Left" if pad_active else "N")
+		var s := "Hold %s: nightfall" % by_device("here", "D-Left", "N")
 		var sw := _tw(s, 7)
 		_t(Vector2(x, y + 34), s, 7, C_AMBER, HORIZONTAL_ALIGNMENT_RIGHT, 148)
 		if skip_t > 0.0:
@@ -4618,17 +4644,18 @@ func _draw_hud() -> void:
 		_draw_build_row(vp)
 	else:
 		build_rows.clear()
-	var hp := Vector2(vp.x - 8, vp.y - 20)
-	_key(hp - Vector2(_tw("Controls", 7) + 22, 0), "−" if pad_active else "F1")
-	_t(hp + Vector2(-_tw("Controls", 7), 8), "Controls", 7, C_MUTE)
-	var ix := hp.x - _tw("Controls", 7) - 30 - _tw("Inventory", 7)
-	_key(Vector2(ix - 26, hp.y), "LB" if pad_active else "Tab")
-	_t(Vector2(ix, hp.y + 8), "Inventory", 7, C_MUTE)
-	if update_new and update_check and not game_over and not paused:
-		var ux := vp.x - 8 - _tw("Update available", 7)
-		_key(Vector2(ux - 26, vp.y - 36), "+" if pad_active else "Esc")
-		_t(Vector2(ux, vp.y - 28), "Update available", 7, C_AMBER)
-	if not game_over and not home and not inv_open and not paused:
+	if not touch.on:  # its buttons stand here
+		var hp := Vector2(vp.x - 8, vp.y - 20)
+		_key(hp - Vector2(_tw("Controls", 7) + 22, 0), "−" if pad_active else "F1")
+		_t(hp + Vector2(-_tw("Controls", 7), 8), "Controls", 7, C_MUTE)
+		var ix := hp.x - _tw("Controls", 7) - 30 - _tw("Inventory", 7)
+		_key(Vector2(ix - 26, hp.y), "LB" if pad_active else "Tab")
+		_t(Vector2(ix, hp.y + 8), "Inventory", 7, C_MUTE)
+		if update_new and update_check and not game_over and not paused:
+			var ux := vp.x - 8 - _tw("Update available", 7)
+			_key(Vector2(ux - 26, vp.y - 36), "+" if pad_active else "Esc")
+			_t(Vector2(ux, vp.y - 28), "Update available", 7, C_AMBER)
+	if not game_over and not home and not inv_open and not paused and not (touch.on and panel != ""):
 		_draw_hotbar(vp)
 	if not game_over and minimap_on and not inv_open and interior == null:
 		_draw_minimap(vp)  # the inventory takes the right half, where the minimap sits
@@ -4645,10 +4672,14 @@ func _draw_hud() -> void:
 		_draw_cheer(vp)
 	if fade > 0.0:
 		c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, fade))
+	if not touch.menu():
+		touch.draw(vp)
 	if inv_open:
 		_draw_inventory(vp)
 	if panel != "" and not paused and not game_over and not inv_open:
 		_draw_panel(vp)
+	if touch.menu():
+		touch.draw(vp)
 	if quest_fail and not paused and not game_over:
 		_draw_quest_fail(vp)
 	if paused and not game_over:
@@ -4763,14 +4794,15 @@ func _draw_game_over(vp: Vector2) -> void:
 	# try again button
 	over_btn = Rect2(r.position + Vector2((W - 150) / 2.0, H - 40), Vector2(150, 22))
 	var ready := Time.get_ticks_msec() - over_ms > 900
-	var hov := over_btn.has_point(c.get_local_mouse_position())
+	var hov := over_btn.has_point(pointer())
 	c.draw_style_box(_sb(Color(0.3, 0.2, 0.05, 0.95) if hov else Color(0.2, 0.14, 0.05, 0.95), C_AMBER if ready else C_EDGE, 3), over_btn)
 	var lbl := "TRY AGAIN"
-	var key := "A" if pad_active else "Enter"
-	var kw := maxf(12.0, _tw(key, 7) + 8.0)
+	var key := by_device("", "A", "Enter")
+	var kw := maxf(12.0, _tw(key, 7) + 8.0) if key != "" else -6.0
 	var tw := _tw(lbl, 8)
 	var x0 := over_btn.position.x + (over_btn.size.x - kw - 6 - tw) / 2.0
-	_key(Vector2(x0, over_btn.position.y + 5.5), key)
+	if key != "":
+		_key(Vector2(x0, over_btn.position.y + 5.5), key)
 	_t(Vector2(x0 + kw + 6, over_btn.position.y + 15), lbl, 8, C_AMBER if ready else C_MUTE)
 
 
@@ -4867,7 +4899,7 @@ func _draw_inventory(vp: Vector2) -> void:
 	var W := floorf(vp.x / 2.0) - 8.0
 	var o := Vector2(vp.x - W - 8.0, 8.0)
 	var H := vp.y - 16.0
-	var m := c.get_local_mouse_position()
+	var m := pointer()
 	var tip := ""
 	c.draw_style_box(_sb(Color(0.07, 0.08, 0.09, 1.0), C_EDGE, 4), Rect2(o, Vector2(W, H)))
 	c.draw_rect(Rect2(o + Vector2(1, 1), Vector2(W - 2, 2)), C_AMBER)
@@ -4955,9 +4987,11 @@ func _draw_inventory(vp: Vector2) -> void:
 	# what the hovered or focused thing is
 	var ty := by + ceilf(bag_slots() / float(cols)) * rh + 4
 	c.draw_style_box(_sb(Color(0.11, 0.12, 0.13), C_EDGE, 3), Rect2(o.x + 14, ty, W - 28, 20))
-	_t(Vector2(o.x + 20, ty + 13), tip if tip != "" else "Point at an item to see what it is.", 7, C_TEXT if tip != "" else C_MUTE)
+	_t(Vector2(o.x + 20, ty + 13), tip if tip != "" else by_device("Tap an item to pick it.", "Point at an item to see what it is.", "Point at an item to see what it is."), 7, C_TEXT if tip != "" else C_MUTE)
 	var fx := o.x + 14
 	var fy := o.y + H - 22
+	if touch.on:
+		return  # the Use, Drop and Close buttons stand beside the bag
 	fx += _key(Vector2(fx, fy), "1") + 2
 	fx += _key(Vector2(fx, fy), "2") + 2
 	fx += _key(Vector2(fx, fy), "3") + 4
@@ -4972,14 +5006,16 @@ var build_rows: Array = []  # [rect, BUILDS id], for clicks
 
 
 # build mode, above the quick bar: what can be placed, and the keys
+func _build_rect(i: int, vp: Vector2) -> Rect2:
+	return Rect2(floorf((vp.x - 318.0) / 2.0) + i * 107.0, vp.y - (84 if touch.on else 76), 104, 36 if touch.on else 24)
+
+
 func _draw_build_row(vp: Vector2) -> void:
 	var c: Control = hud.ctl
-	var bw := 104.0
-	var x0 := floorf((vp.x - 3 * bw - 6) / 2.0)
 	build_rows.clear()
 	for i in BUILDS.size():
 		var id: String = BUILDS.keys()[i]
-		var r := Rect2(x0 + i * (bw + 3), vp.y - 76, bw, 24)
+		var r := _build_rect(i, vp)
 		var on := id == place_kind
 		var open := unlocked(id)
 		c.draw_style_box(_sb(Color(0.25, 0.18, 0.05, 0.95) if on else Color(0.07, 0.08, 0.09, 0.9), C_AMBER if on else C_EDGE, 3), r)
@@ -4987,6 +5023,8 @@ func _draw_build_row(vp: Vector2) -> void:
 		_t(r.position + Vector2(14, 10), BUILDS[id].name, 7, C_TEXT if open else C_MUTE)
 		_t(r.position + Vector2(14, 20), "%d scrap" % BUILDS[id].cost if open else "at %d points" % UNLOCK[id], 6, C_MUTE if not open else (C_AMBER if scrap >= BUILDS[id].cost else C_RED))
 		build_rows.append([r, id])
+	if touch.on:
+		return
 	var s := "R-stick: aim   RT: build   RB: rotate   D-Right: next   B: close" if pad_active else "Click: build there   1 2 3: pick   B: rotate   Esc or any action: close"
 	var w := _tw(s, 7) + 16
 	var r2 := Rect2(floorf((vp.x - w) / 2), vp.y - 49, w, 14)
@@ -4994,24 +5032,28 @@ func _draw_build_row(vp: Vector2) -> void:
 	_t(r2.position + Vector2(0, 10), s, 7, C_TEXT, HORIZONTAL_ALIGNMENT_CENTER, w)
 
 
+func _hot_rect(n: int, vp: Vector2) -> Rect2:
+	return Rect2(floorf((vp.x - 196.0) / 2.0) + n * 49.0, vp.y - (42 if touch.on else 30), 46, 36 if touch.on else 24)
+
+
 # always-on quick bar, bottom centre: the three weapons and meds, so switching never needs the inventory
 func _draw_hotbar(vp: Vector2) -> void:
 	var c: Control = hud.ctl
 	var items := ["pistol", "shotgun", "bat", "meds"]
 	var sw := 46.0
-	var x0 := floorf((vp.x - items.size() * (sw + 3)) / 2.0)
 	for n in items.size():
 		var id: String = items[n]
-		var r := Rect2(x0 + n * (sw + 3), vp.y - 30, sw, 24)
+		var r := _hot_rect(n, vp)
 		var on: bool = hero.weapon == id
 		var locked: bool = id == "shotgun" and not hero.has_shotgun
 		c.draw_style_box(_sb(Color(0.25, 0.18, 0.05, 0.92) if on else Color(0.07, 0.08, 0.09, 0.85), C_AMBER if on else C_EDGE, 3), r)
-		_t(r.position + Vector2(3, 8), "H" if id == "meds" else str(n + 1), 6, C_AMBER if on else C_MUTE)
+		if not touch.on:
+			_t(r.position + Vector2(3, 8), "H" if id == "meds" else str(n + 1), 6, C_AMBER if on else C_MUTE)
 		if id == "meds":
 			c.draw_set_transform(r.get_center() - Vector2(8, 8), 0.0, Vector2(2, 2))
 			_icon("meds", Vector2.ZERO)
 			c.draw_set_transform(Vector2.ZERO)
-			_t(r.position + Vector2(0, 22), "%d" % meds, 6, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, sw - 3)
+			_t(r.position + Vector2(0, r.size.y - 2), "%d" % meds, 6, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, sw - 3)
 		elif locked:
 			_t(r.position + Vector2(0, 17), "?", 8, C_TRACK.lightened(0.3), HORIZONTAL_ALIGNMENT_CENTER, sw)
 		else:
@@ -5019,7 +5061,7 @@ func _draw_hotbar(vp: Vector2) -> void:
 			_weapon_icon(id, r.get_center() + Vector2(2, -1), minf(1.0, 36.0 / w))
 			if id != "bat":
 				var am: Array = hero.ammo_of(id)
-				_t(r.position + Vector2(0, 22), "%d" % (am[0] + am[1]), 6, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, sw - 3)
+				_t(r.position + Vector2(0, r.size.y - 2), "%d" % (am[0] + am[1]), 6, C_TEXT, HORIZONTAL_ALIGNMENT_RIGHT, sw - 3)
 
 
 # Weapon sprites, one character per pixel (drawn at 2x so they sit on the game's pixel grid).
@@ -5088,6 +5130,14 @@ const HELP_PAD := [
 ]
 
 
+const HELP_TOUCH := [
+	["MOVE & FIGHT", [[["Stick"], "Move; push all the way to run"], [["Duck"], "Tap crouch, hold crawl"], [["Attack"], "Hold; aims by itself"], [["Attack"], "Drag off it: next zombie"], [["Bat"], "Quick bat swing"], [["Reload"], "Reload"]]],
+	["SURVIVE", [[["Search"], "Shows up near things to use"], [["Bag"], "Tap an item, then Use or Drop"], [["Build"], "Drag the outline, then Place"], [["Light"], "Flashlight (zombies see it)"], [["Bottom row"], "Weapons and meds"]]],
+	["CAMERA", [[["2 fingers"], "Zoom"]]],
+	["GAME", [[["Clock"], "Hold: jump to nightfall"], [["Minimap"], "Tap: show / hide"], [["Pause"], "Save, settings, restart"]]],
+]
+
+
 var set_rows: Array = []  # Settings page: music and sounds row rects, for clicks
 
 
@@ -5095,6 +5145,8 @@ var set_rows: Array = []  # Settings page: music and sounds row rects, for click
 func _ctl_tab() -> int:
 	if help_tab >= 0:
 		return help_tab
+	if touch.on:
+		return 2
 	return 1 if not Input.get_connected_joypads().is_empty() else 0
 
 
@@ -5110,7 +5162,7 @@ func _pad_name() -> String:
 func _draw_controls(vp: Vector2) -> void:
 	var c: Control = hud.ctl
 	var tab := _ctl_tab()
-	var help: Array = HELP_PAD if tab == 1 else HELP
+	var help: Array = [HELP, HELP_PAD, HELP_TOUCH][tab]
 	c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.62))
 	const ROW := 15.0
 	const HEAD := 13.0
@@ -5121,7 +5173,7 @@ func _draw_controls(vp: Vector2) -> void:
 	var key_w := [0.0, 0.0, 0.0]
 	var txt_w := [0.0, 0.0, 0.0]
 	var tallest := 0.0
-	for hs in [HELP, HELP_PAD]:
+	for hs in [HELP, HELP_PAD, HELP_TOUCH]:
 		var col_h := [0.0, 0.0, 0.0]
 		for si in hs.size():
 			var ci: int = col_of.call(si)
@@ -5179,6 +5231,8 @@ func _draw_controls(vp: Vector2) -> void:
 			set_rows.append(r)
 		_t(Vector2(o.x, o.y + 200), ["Music can be switched off.", "Sounds only go down, never off.", "Asks GitHub for the newest build now and then. Sends nothing about you or your saves.",
 			("Uses a med at %d%% health or less. Meds a quest asks you to carry are left alone." % (auto_heal * 10)) if auto_heal > 0 else "Off. Pick a health level and Rook uses a med when he drops to it."][set_sel], 7, C_MUTE, HORIZONTAL_ALIGNMENT_CENTER, W)
+		if touch.on:
+			return  # the Close button stands under the page
 		c.draw_rect(Rect2(o + Vector2(18, H - 24), Vector2(W - 36, 1)), C_EDGE)
 		var ax := o.x + 18
 		ax += _key(Vector2(ax, o.y + H - 18), "B" if pad_active else "F1") + 4
@@ -5187,8 +5241,8 @@ func _draw_controls(vp: Vector2) -> void:
 	# controls: keyboard / controller tabs
 	_t(o + Vector2(18, 56), "Showing:", 7, C_MUTE)
 	tx = o.x + 18 + _tw("Showing:", 7) + 8
-	for i in [0, 1]:
-		var label: String = ["KEYBOARD & MOUSE", _pad_name()][i]
+	for i in 3:
+		var label: String = ["KEYBOARD & MOUSE", _pad_name(), "TOUCH"][i]
 		var tw := _tw(label, 7) + 16
 		var r := Rect2(tx, o.y + 45, tw, 16)
 		var on: bool = i == tab
@@ -5214,10 +5268,12 @@ func _draw_controls(vp: Vector2) -> void:
 					kx += 2
 				kx += _key(Vector2(kx, ky), line[0][ki]) + 1
 			_t(Vector2(p.x + key_w[col] + 6, ky + 8), line[1], 8, C_TEXT)
+	if touch.on:
+		return
 	c.draw_rect(Rect2(o + Vector2(18, H - 24), Vector2(W - 36, 1)), C_EDGE)
 	var fx := o.x + 18
 	fx += _key(Vector2(fx, o.y + H - 18), "B" if tab == 1 else "F1") + 4
-	_t(Vector2(fx, o.y + H - 10), "close.   Left / right: keyboard or controller.   Tab or LB / RB: switch tab.", 7, C_MUTE)
+	_t(Vector2(fx, o.y + H - 10), "close.   Left / right: keyboard, controller or touch.   Tab or LB / RB: switch tab.", 7, C_MUTE)
 
 
 func _setup_input() -> void:
@@ -5299,6 +5355,7 @@ func _setup_input() -> void:
 
 
 func _input(e: InputEvent) -> void:
+	touch.input(e)
 	if home_edit:
 		_name_input(e)
 		return
@@ -5314,12 +5371,16 @@ func _input(e: InputEvent) -> void:
 	# remember which device was used last, so aim, placement and on-screen hints follow it
 	if e is InputEventMouseMotion:
 		mouse_move_ms = Time.get_ticks_msec()
-	if e is InputEventJoypadButton or (e is InputEventJoypadMotion and absf(e.axis_value) > 0.4):
+	if touch.mine(e):
+		pass
+	elif e is InputEventJoypadButton or (e is InputEventJoypadMotion and absf(e.axis_value) > 0.4):
+		touch.hide()
 		pad_active = true
 		if not pad_seen:
 			pad_seen = true
 			hero_selected = true  # controller players get lock-on too; R3 toggles it
 	elif e is InputEventMouseButton or e is InputEventKey or (e is InputEventMouseMotion and e.relative.length() > 3.0):
+		touch.hide()
 		pad_active = false
 
 
