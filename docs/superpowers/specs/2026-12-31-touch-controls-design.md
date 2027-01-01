@@ -1,6 +1,6 @@
 # Touch controls: design
 
-Date: 2026-12-31. Status: approved. Step 1 (the controls) is built; step 2 (a test build on a phone) is not started.
+Date: 2026-12-31. Status: approved. Step 1 (the controls) is built; step 2 (a test build on a phone) has a build that runs in the Android simulator; it has not run on a real phone yet.
 
 ## Intent
 
